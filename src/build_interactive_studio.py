@@ -304,14 +304,21 @@ def build_studio_html(root_dir: Path, outputs_dir: Path, out_html: Path) -> Path
       </div>
 
       <div class="control-group">
-        <label for="lookSelect"><span>Look-Transfer &amp; Intrinsic G-Buffer Mode</span></label>
+        <label for="lookSelect"><span>Look-Transfer &amp; 3D Splat / G-Buffer Mode</span></label>
         <select id="lookSelect">
           <option value="photoreal_pbr">Photoreal PBR + Normal Map (Default)</option>
+          <option value="gaussian_splats">3D Gaussian Splat Cloud (GLSL Soft Surfels)</option>
           <option value="intrinsic_normals">Intrinsic Normals (RGB-X / G-Buffer Audit)</option>
           <option value="monolith_metallic">Metallic Armor / Sci-Fi Megastructure</option>
           <option value="clay_sculpt">Clay Sculpt (Geometry Audit)</option>
           <option value="wireframe_telemetry">Wireframe Telemetry</option>
         </select>
+      </div>
+
+      <div class="control-group">
+        <label for="mediaDropInput"><span>Live Browser Drop-Zone (Video / Image / Audio, 100% Local)</span></label>
+        <input id="mediaDropInput" type="file" accept="video/*,image/*,audio/*" style="min-height:44px;padding:8px;background:var(--panel-2);border:1px dashed var(--accent);border-radius:8px;color:var(--text);font-size:0.84rem;" />
+        <div id="dropStatus" style="font-size:0.78rem;color:var(--muted);">Drop any .mp4/.png/.wav/.mp3 to reconstruct live in WebGL2 / WebAudio.</div>
       </div>
 
       <div class="btn-row">
@@ -341,6 +348,7 @@ def build_studio_html(root_dir: Path, outputs_dir: Path, out_html: Path) -> Path
       <p id="sceneProofDesc"></p>
       <img src="./outputs/scene/scene_iterative_convergence_sheet.png" alt="Scene iterative convergence sheet" />
       <div class="code-links">
+        <a href="./outputs/scene/exports/recreated_scene_splats.ply">3D Splat Cloud (.ply)</a>
         <a href="./outputs/scene/exports/recreated_scene_threejs.js">Three.js Module</a>
         <a href="./outputs/scene/exports/recreated_scene_blender_cycles.py">Blender Cycles</a>
         <a href="./outputs/scene/exports/recreated_scene_godot4.tscn">Godot 4 .tscn</a>
@@ -615,18 +623,50 @@ function rebuildThreeScene() {{
     }}
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const tMat = mode === 'wireframe_telemetry'
-      ? new THREE.MeshBasicMaterial({{ vertexColors: true, wireframe: true }})
-      : mode === 'intrinsic_normals'
-        ? new THREE.MeshNormalMaterial({{ normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.4, 1.4) }})
-        : mode === 'clay_sculpt'
-          ? new THREE.MeshStandardMaterial({{ color: 0xd6cfc5, roughness: 0.9, normalMap: nrmTex || null }})
-          : gndTex
-            ? new THREE.MeshStandardMaterial({{ map: gndTex, normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.15, 1.15), roughnessMap: rghTex || null, roughness: 0.84, metalness: 0.04 }})
-            : new THREE.MeshStandardMaterial({{ vertexColors: true, roughness: 0.82, metalness: isOrbital ? 0.14 : 0.06 }});
-    const terr = new THREE.Mesh(geo, tMat);
-    terr.position.set(0, 0, -48);
-    curScene.add(terr);
+    if (mode === 'gaussian_splats') {{
+      const splatMat = new THREE.ShaderMaterial({{
+        transparent: true,
+        depthWrite: false,
+        vertexColors: true,
+        uniforms: {{ uPointScale: {{ value: 360.0 }} }},
+        vertexShader: `
+          varying vec3 vCol;
+          uniform float uPointScale;
+          void main() {{
+            vCol = color;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = clamp(uPointScale / max(1.0, -mv.z), 3.0, 26.0);
+            gl_Position = projectionMatrix * mv;
+          }}
+        `,
+        fragmentShader: `
+          varying vec3 vCol;
+          void main() {{
+            vec2 d = gl_PointCoord * 2.0 - 1.0;
+            float r2 = dot(d, d);
+            if (r2 > 1.0) discard;
+            float alpha = exp(-r2 * 2.4) * 0.92;
+            gl_FragColor = vec4(vCol, alpha);
+          }}
+        `,
+      }});
+      const splatCloud = new THREE.Points(geo, splatMat);
+      splatCloud.position.set(0, 0, -48);
+      curScene.add(splatCloud);
+    }} else {{
+      const tMat = mode === 'wireframe_telemetry'
+        ? new THREE.MeshBasicMaterial({{ vertexColors: true, wireframe: true }})
+        : mode === 'intrinsic_normals'
+          ? new THREE.MeshNormalMaterial({{ normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.4, 1.4) }})
+          : mode === 'clay_sculpt'
+            ? new THREE.MeshStandardMaterial({{ color: 0xd6cfc5, roughness: 0.9, normalMap: nrmTex || null }})
+            : gndTex
+              ? new THREE.MeshStandardMaterial({{ map: gndTex, normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.15, 1.15), roughnessMap: rghTex || null, roughness: 0.84, metalness: 0.04 }})
+              : new THREE.MeshStandardMaterial({{ vertexColors: true, roughness: 0.82, metalness: isOrbital ? 0.14 : 0.06 }});
+      const terr = new THREE.Mesh(geo, tMat);
+      terr.position.set(0, 0, -48);
+      curScene.add(terr);
+    }}
 
     for (const st of bp.structures || []) {{
       const h = Math.max(0.5, st.height * lerp(0.5, bp.structure_scale || 1.0, tConv));
@@ -823,6 +863,100 @@ document.getElementById('btnResetCam').addEventListener('click', () => {{ orbitY
 document.getElementById('btnPlayMusic').addEventListener('click', () => playMusic(false));
 document.getElementById('btnPlayRemix').addEventListener('click', () => playMusic(true));
 document.getElementById('btnStopMusic').addEventListener('click', stopAudio);
+
+const dropInput = document.getElementById('mediaDropInput');
+const dropStatus = document.getElementById('dropStatus');
+dropInput.addEventListener('change', async (ev) => {{
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  dropStatus.textContent = `Analyzing ${{file.name}} locally in browser...`;
+  if (file.type.startsWith('image/') || file.type.startsWith('video/')) {{
+    const url = URL.createObjectURL(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 144;
+    const c2d = canvas.getContext('2d');
+    const applyFrame = () => {{
+      const imgData = c2d.getImageData(0, 0, 256, 144).data;
+      const bp = STUDIO.scene.blueprint;
+      const cols = bp.relief_cols, rows = bp.relief_rows;
+      const newH = [], newC = [];
+      for (let r = 0; r < rows; r++) {{
+        const py = Math.min(143, Math.floor(54 + (r / Math.max(1, rows - 1)) * 89));
+        const depthBias = 1.0 - r / Math.max(1, rows - 1);
+        for (let c = 0; c < cols; c++) {{
+          const px = Math.min(255, Math.floor((c / Math.max(1, cols - 1)) * 255));
+          const off = (py * 256 + px) * 4;
+          const R = imgData[off], G = imgData[off + 1], B = imgData[off + 2];
+          const luma = (R + G + B) / (3 * 255);
+          newH.push(Number((depthBias * (1.0 - luma * 0.5)).toFixed(4)));
+          newC.push([R, G, B]);
+        }}
+      }}
+      const skyC = document.createElement('canvas'); skyC.width = 256; skyC.height = 64;
+      skyC.getContext('2d').drawImage(canvas, 0, 0, 256, 56, 0, 0, 256, 64);
+      const gndC = document.createElement('canvas'); gndC.width = 256; gndC.height = 144;
+      gndC.getContext('2d').drawImage(canvas, 0, 56, 256, 88, 0, 0, 256, 144);
+      bp.relief_heights = newH;
+      bp.relief_colors = newC;
+      bp.sky_projection_data_uri = skyC.toDataURL('image/png');
+      bp.ground_projection_data_uri = gndC.toDataURL('image/png');
+      studioTexCache.clear();
+      setMode('scene');
+      dropStatus.textContent = `Reconstructed 3D relief + splat cloud from ${{file.name}} locally! Try switching to "3D Gaussian Splat Cloud".`;
+      URL.revokeObjectURL(url);
+    }};
+    if (file.type.startsWith('image/')) {{
+      const img = new Image();
+      img.onload = () => {{ c2d.drawImage(img, 0, 0, 256, 144); applyFrame(); }};
+      img.src = url;
+    }} else {{
+      const vid = document.createElement('video');
+      vid.muted = true; vid.playsInline = true; vid.src = url;
+      vid.onloadeddata = () => {{ vid.currentTime = Math.min(1.0, (vid.duration || 1.0) * 0.25); }};
+      vid.onseeked = () => {{ c2d.drawImage(vid, 0, 0, 256, 144); applyFrame(); }};
+    }}
+  }} else if (file.type.startsWith('audio/')) {{
+    try {{
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const arrBuf = await file.arrayBuffer();
+      const decoded = await audioCtx.decodeAudioData(arrBuf);
+      const ch = decoded.getChannelData(0);
+      const sr = decoded.sampleRate;
+      const dur = Math.min(6.0, decoded.duration);
+      const winCount = Math.max(8, Math.floor(dur / 0.125));
+      const notes = [], hits = [];
+      let prevE = 0;
+      for (let i = 0; i < winCount; i++) {{
+        const s0 = Math.floor((i * 0.125) * sr);
+        const s1 = Math.min(ch.length, s0 + Math.floor(0.125 * sr));
+        let e = 0, zc = 0;
+        for (let k = s0 + 1; k < s1; k++) {{
+          e += ch[k] * ch[k];
+          if ((ch[k] >= 0) !== (ch[k - 1] >= 0)) zc++;
+        }}
+        const rms = Math.sqrt(e / Math.max(1, s1 - s0));
+        const estHz = Math.max(80, Math.min(1200, (zc / 2) / 0.125));
+        const midi = Math.max(36, Math.min(84, Math.round(69 + 12 * Math.log2(estHz / 440))));
+        if (rms > 0.025) {{
+          notes.push({{ voice: 0, midi_note: midi, start_sec: i * 0.125, end_sec: (i + 1) * 0.125, velocity: Math.min(120, Math.round(40 + rms * 220)) }});
+        }}
+        if (rms > prevE * 1.45 && rms > 0.05) {{
+          hits.push({{ time_sec: i * 0.125, band: estHz < 220 ? 'low_drum' : (estHz > 650 ? 'high_hat' : 'mid_snare'), velocity: 105 }});
+        }}
+        prevE = rms;
+      }}
+      STUDIO.music.blueprint.notes = notes;
+      STUDIO.music.blueprint.drum_hits = hits;
+      STUDIO.music.blueprint.duration_sec = dur;
+      STUDIO.music.blueprint.note_count = notes.length;
+      STUDIO.music.blueprint.drum_hit_count = hits.length;
+      setMode('music');
+      dropStatus.textContent = `Extracted ${{notes.length}} notes & ${{hits.length}} drum hits from ${{file.name}} locally! Press "Play DDSP Music".`;
+    }} catch (err) {{
+      dropStatus.textContent = `Audio decode error: ${{err.message}}`;
+    }}
+  }}
+}});
 
 let simTime = 0;
 let lastTs = performance.now();

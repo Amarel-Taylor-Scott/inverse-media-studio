@@ -17,6 +17,7 @@ from src.multi_engine_emitter import emit_all_targets
 from src.music_inverse_loop import run_music_inverse_loop
 from src.performer_inverse_loop import run_performer_inverse_loop
 from src.scene_inverse_loop import run_scene_inverse_loop
+from src.splat_unprojector import unproject_scene_to_splats
 
 
 def main() -> int:
@@ -53,6 +54,14 @@ def main() -> int:
             root_dir=ROOT,
         )
         targets = emit_all_targets(scene_res["blueprint"], scene_out / "exports", "recreated_scene")
+        splat_res = unproject_scene_to_splats(
+            scene_res["blueprint"],
+            grid.section("scene"),
+            scene_out / "exports" / "recreated_scene_splats.ply",
+            scene_out / "exports" / "recreated_scene_splats.json",
+        )
+        targets["gaussian_splat_ply"] = splat_res["ply_path"]
+        targets["gaussian_splat_json"] = splat_res["json_path"]
         rel_targets = {
             k: str(Path(v).relative_to(ROOT)) if Path(v).is_relative_to(ROOT) else Path(v).name
             for k, v in targets.items()

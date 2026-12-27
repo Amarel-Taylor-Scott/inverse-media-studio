@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 from src.grid_ledger import GridLedger, NodeGrid
 from src.multi_engine_emitter import emit_all_targets
 from src.music_inverse_loop import export_midi_type1, run_music_inverse_loop
+from src.splat_unprojector import unproject_scene_to_splats
 
 CANONICAL_NUMERIC_IDENTITIES = {0, 1, -1, 0.0, 1.0}
 FORBIDDEN_DOMAIN_TOKENS = (
@@ -135,6 +136,11 @@ class MultiEngineAndMusicInverseTests(unittest.TestCase):
             self.assertIn("[gd_scene format=3]", godot_txt)
             three_txt = Path(out["threejs_module"]).read_text(encoding="utf-8")
             self.assertIn("export function createRecreatedScene", three_txt)
+            grid = NodeGrid.from_file(ROOT / "config" / "inverse_media_grid.json")
+            sp = unproject_scene_to_splats(bp, grid.section("scene"), Path(td) / "scene.ply", Path(td) / "scene.json")
+            self.assertEqual(sp["splat_count"], 16)
+            ply_txt = Path(sp["ply_path"]).read_text(encoding="utf-8")
+            self.assertTrue(ply_txt.startswith("ply\nformat ascii 1.0\nelement vertex 16"))
 
     def test_pytorch_ddsp_music_loop_reduces_mrstft_loss_and_writes_valid_midi(self) -> None:
         grid = NodeGrid.from_file(ROOT / "config" / "inverse_media_grid.json")

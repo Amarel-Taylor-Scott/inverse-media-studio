@@ -69,7 +69,7 @@
     },
     "look_transfer_mode": {
       "kind": "choice",
-      "choices": ["photoreal_pbr", "monolith_metallic", "clay_sculpt", "intrinsic_normals", "wireframe_telemetry"],
+      "choices": ["photoreal_pbr", "gaussian_splats", "monolith_metallic", "clay_sculpt", "intrinsic_normals", "wireframe_telemetry"],
       "default": "photoreal_pbr"
     }
   },
@@ -109,6 +109,11 @@
       "roughness_detail_gain": 0.25,
       "shot_cut_delta_threshold": 0.22,
       "horizon_skirt_lift": 4.2,
+      "splat_span_x": 280.0,
+      "splat_span_z": 168.0,
+      "splat_offset_z": -48.0,
+      "splat_base_radius": 2.6,
+      "splat_skirt_power": 2.2,
       "psnr_peak_val": 255.0,
       "psnr_log_scale": 20.0,
       "ssim_c1": 0.0001,
@@ -203,6 +208,7 @@
       "eq_max_boost_db": 9.0,
       "chroma_bins": 12,
       "beats_per_bar": 4,
+      "beats_per_chord": 2,
       "novelty_peak_sigma": 1.25,
       "chord_min_confidence": 0.35,
       "db_floor": -80.0,

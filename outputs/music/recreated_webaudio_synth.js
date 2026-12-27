@@ -15,19 +15,33 @@ export const MUSIC_BLUEPRINT = {
       {
         "bar": 1,
         "start_sec": 0.0,
-        "end_sec": 1.984,
-        "chord": "F",
-        "confidence": 0.76485
+        "end_sec": 0.992,
+        "chord": "Am",
+        "confidence": 0.74076
       },
       {
         "bar": 2,
-        "start_sec": 1.984,
-        "end_sec": 3.968,
-        "chord": "B",
-        "confidence": 0.60495
+        "start_sec": 0.992,
+        "end_sec": 1.984,
+        "chord": "F",
+        "confidence": 0.69788
       },
       {
         "bar": 3,
+        "start_sec": 1.984,
+        "end_sec": 2.976,
+        "chord": "C",
+        "confidence": 0.67797
+      },
+      {
+        "bar": 4,
+        "start_sec": 2.976,
+        "end_sec": 3.968,
+        "chord": "Bm",
+        "confidence": 0.69956
+      },
+      {
+        "bar": 5,
         "start_sec": 3.968,
         "end_sec": 4.0,
         "chord": "D",
@@ -35,8 +49,10 @@ export const MUSIC_BLUEPRINT = {
       }
     ],
     "section_boundaries_sec": [
+      0.496,
       1.008,
       2.0,
+      2.496,
       2.992,
       3.744
     ]

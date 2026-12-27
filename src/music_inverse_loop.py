@@ -210,12 +210,13 @@ def _analyze_harmony_and_structure(
         chord_templates.append((f"{names[root]}m", v_min))
 
     bar_sec = (float(cfg["sixty"]) / max(1.0, float(bpm))) * float(cfg["beats_per_bar"])
+    chord_sec = (float(cfg["sixty"]) / max(1.0, float(bpm))) * float(cfg["beats_per_chord"])
     total_dur = float(times[-1]) if len(times) else 0.0
-    n_bars = max(1, int(math.ceil(total_dur / max(eps, bar_sec))))
+    n_bars = max(1, int(math.ceil(total_dur / max(eps, chord_sec))))
     chords: list[dict[str, Any]] = []
     for b_i in range(n_bars):
-        t0 = float(b_i) * bar_sec
-        t1 = min(total_dur, t0 + bar_sec)
+        t0 = float(b_i) * chord_sec
+        t1 = min(total_dur, t0 + chord_sec)
         sel = (times >= t0) & (times <= t1 + eps)
         if not np.any(sel):
             continue

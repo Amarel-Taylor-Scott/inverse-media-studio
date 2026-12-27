@@ -3,6 +3,50 @@
   "grid_schema_id": "universal.inverse_media_grid.v1",
   "grid_generation": 1,
   "runs": {
+    "music": {
+      "source": "fullband_120bpm_am_f_c_g.wav",
+      "bpm": 120.97,
+      "detected_key": "A minor",
+      "chords": [
+        "Am",
+        "F",
+        "C",
+        "Bm",
+        "D"
+      ],
+      "note_count": 46,
+      "drum_hit_count": 15,
+      "learned_eq_db": {
+        "sub_db": -5.44632,
+        "low_mid_db": -2.58591,
+        "high_mid_db": -5.90276,
+        "air_db": -5.56188
+      },
+      "initial_metrics": {
+        "total_loss": 2.96021,
+        "spectral_convergence": 3.28225,
+        "log_stft_l1": 3.89839,
+        "envelope_l1": 0.36676,
+        "log_spec_cosine_sim": -0.05884
+      },
+      "final_metrics": {
+        "total_loss": 1.08922,
+        "spectral_convergence": 0.73838,
+        "log_stft_l1": 2.09996,
+        "envelope_l1": 0.03941,
+        "log_spec_cosine_sim": 0.76208
+      },
+      "loss_reduction_pct": 63.20464,
+      "artifacts": {
+        "reference_wav": "outputs/music/reference_trim.wav",
+        "reconstructed_mix_wav": "outputs/music/reconstructed_mix.wav",
+        "reconstructed_harmonic_wav": "outputs/music/reconstructed_stem_harmonic.wav",
+        "reconstructed_percussive_wav": "outputs/music/reconstructed_stem_percussive.wav",
+        "midi_file": "outputs/music/reconstructed_score.mid",
+        "webaudio_synth": "outputs/music/recreated_webaudio_synth.js",
+        "comparison_sheet": "outputs/music/music_iterative_convergence_sheet.png"
+      }
+    },
     "scene": {
       "source": "grand_canyon_summer_clouds.webm",
       "initial_metrics": {
@@ -49,48 +93,6 @@
       },
       "loss_reduction_pct": 23.0015,
       "comparison_sheet": "outputs/performer/performer_iterative_convergence_sheet.png"
-    },
-    "music": {
-      "source": "fullband_120bpm_am_f_c_g.wav",
-      "bpm": 120.97,
-      "detected_key": "A minor",
-      "chords": [
-        "F",
-        "B",
-        "D"
-      ],
-      "note_count": 46,
-      "drum_hit_count": 15,
-      "learned_eq_db": {
-        "sub_db": -5.44632,
-        "low_mid_db": -2.58591,
-        "high_mid_db": -5.90276,
-        "air_db": -5.56188
-      },
-      "initial_metrics": {
-        "total_loss": 2.96021,
-        "spectral_convergence": 3.28225,
-        "log_stft_l1": 3.89839,
-        "envelope_l1": 0.36676,
-        "log_spec_cosine_sim": -0.05884
-      },
-      "final_metrics": {
-        "total_loss": 1.08922,
-        "spectral_convergence": 0.73838,
-        "log_stft_l1": 2.09996,
-        "envelope_l1": 0.03941,
-        "log_spec_cosine_sim": 0.76208
-      },
-      "loss_reduction_pct": 63.20464,
-      "artifacts": {
-        "reference_wav": "outputs/music/reference_trim.wav",
-        "reconstructed_mix_wav": "outputs/music/reconstructed_mix.wav",
-        "reconstructed_harmonic_wav": "outputs/music/reconstructed_stem_harmonic.wav",
-        "reconstructed_percussive_wav": "outputs/music/reconstructed_stem_percussive.wav",
-        "midi_file": "outputs/music/reconstructed_score.mid",
-        "webaudio_synth": "outputs/music/recreated_webaudio_synth.js",
-        "comparison_sheet": "outputs/music/music_iterative_convergence_sheet.png"
-      }
     }
   }
 }
