@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[node name="RecreatedWorld" type="Node3D"]
+
+[node name="RecreatedCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12.0, 24.0)
+fov = 50.0
+
+[node name="RecreatedSun" type="DirectionalLight3D" parent="."]
+light_energy = 1.5
+
+[node name="StructureVolume_0" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26.25, -1.81935, -24.0)
+size = Vector3(6.0903, 2.3613, 6.0)
+
+[node name="StructureVolume_1" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18.75, -1.9225, -32.0)
+size = Vector3(6.0388, 2.155, 6.0)
+
+[node name="StructureVolume_2" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11.25, -1.8495, -40.0)
+size = Vector3(6.0753, 2.301, 6.0)
+
+[node name="StructureVolume_3" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.75, -1.8491, -24.0)
+size = Vector3(6.0754, 2.3018, 6.0)
+
+[node name="StructureVolume_4" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.75, -1.8238, -32.0)
+size = Vector3(6.0881, 2.3524, 6.0)
+
+[node name="StructureVolume_5" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11.25, -1.8873, -40.0)
+size = Vector3(6.0563, 2.2254, 6.0)
+
+[node name="StructureVolume_6" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18.75, -1.86965, -24.0)
+size = Vector3(6.0652, 2.2607, 6.0)
+
+[node name="StructureVolume_7" type="CSGBox3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 26.25, -1.6529, -32.0)
+size = Vector3(6.1736, 2.6942, 6.0)

@@ -1,0 +1,189 @@
+{
+  "source_audio": "ambient_pad.wav",
+  "sample_rate_hz": 16000,
+  "bpm": 150.0,
+  "duration_sec": 4.0,
+  "note_count": 3,
+  "drum_hit_count": 1,
+  "initial_metrics": {
+    "total_loss": 3.23401,
+    "spectral_convergence": 1.71709,
+    "log_stft_l1": 6.82261,
+    "envelope_l1": 0.25117,
+    "log_spec_cosine_sim": 0.47285
+  },
+  "final_metrics": {
+    "total_loss": 1.48686,
+    "spectral_convergence": 0.84588,
+    "log_stft_l1": 3.05752,
+    "envelope_l1": 0.18583,
+    "log_spec_cosine_sim": 0.9007
+  },
+  "loss_reduction_pct": 54.02426,
+  "history": [
+    {
+      "step": 0,
+      "metrics": {
+        "total_loss": 3.23401,
+        "spectral_convergence": 1.71709,
+        "log_stft_l1": 6.82261,
+        "envelope_l1": 0.25117,
+        "log_spec_cosine_sim": 0.47285
+      }
+    },
+    {
+      "step": 15,
+      "metrics": {
+        "total_loss": 2.24607,
+        "spectral_convergence": 1.04985,
+        "log_stft_l1": 5.01184,
+        "envelope_l1": 0.0308,
+        "log_spec_cosine_sim": 0.78062
+      }
+    },
+    {
+      "step": 35,
+      "metrics": {
+        "total_loss": 1.63813,
+        "spectral_convergence": 0.86645,
+        "log_stft_l1": 3.47246,
+        "envelope_l1": 0.15813,
+        "log_spec_cosine_sim": 0.88191
+      }
+    },
+    {
+      "step": 55,
+      "metrics": {
+        "total_loss": 1.49753,
+        "spectral_convergence": 0.84745,
+        "log_stft_l1": 3.08662,
+        "envelope_l1": 0.18392,
+        "log_spec_cosine_sim": 0.89941
+      }
+    },
+    {
+      "step": 70,
+      "metrics": {
+        "total_loss": 1.48686,
+        "spectral_convergence": 0.84588,
+        "log_stft_l1": 3.05752,
+        "envelope_l1": 0.18583,
+        "log_spec_cosine_sim": 0.9007
+      }
+    }
+  ],
+  "artifacts": {
+    "reference_wav": "outputs/music/reference_trim.wav",
+    "reconstructed_mix_wav": "outputs/music/reconstructed_mix.wav",
+    "reconstructed_harmonic_wav": "outputs/music/reconstructed_stem_harmonic.wav",
+    "reconstructed_percussive_wav": "outputs/music/reconstructed_stem_percussive.wav",
+    "midi_file": "outputs/music/reconstructed_score.mid",
+    "webaudio_synth": "outputs/music/recreated_webaudio_synth.js",
+    "comparison_sheet": "outputs/music/music_iterative_convergence_sheet.png"
+  },
+  "blueprint": {
+    "schema_id": "universal.acoustic_score_blueprint.v1",
+    "source_audio": "ambient_pad.wav",
+    "sample_rate_hz": 16000,
+    "bpm": 150.0,
+    "duration_sec": 4.0,
+    "note_count": 3,
+    "drum_hit_count": 1,
+    "learned_voice_gains": [
+      0.41619,
+      0.37754,
+      0.36722,
+      0.37579
+    ],
+    "learned_drum_gains": [
+      0.47846,
+      0.69315,
+      0.69315
+    ],
+    "learned_master_gain": 0.53608,
+    "learned_warmth_drive": 0.6985,
+    "notes": [
+      {
+        "voice": 0,
+        "midi_note": 45,
+        "start_sec": 0.2,
+        "end_sec": 4.0,
+        "velocity": 111
+      },
+      {
+        "voice": 1,
+        "midi_note": 53,
+        "start_sec": 0.3,
+        "end_sec": 4.0,
+        "velocity": 74
+      },
+      {
+        "voice": 2,
+        "midi_note": 58,
+        "start_sec": 0.65,
+        "end_sec": 4.0,
+        "velocity": 50
+      }
+    ],
+    "drum_hits": [
+      {
+        "time_sec": 3.984,
+        "band": "low_drum",
+        "strength": 1.0,
+        "velocity": 122
+      }
+    ],
+    "convergence_history": [
+      {
+        "step": 0,
+        "metrics": {
+          "total_loss": 3.23401,
+          "spectral_convergence": 1.71709,
+          "log_stft_l1": 6.82261,
+          "envelope_l1": 0.25117,
+          "log_spec_cosine_sim": 0.47285
+        }
+      },
+      {
+        "step": 15,
+        "metrics": {
+          "total_loss": 2.24607,
+          "spectral_convergence": 1.04985,
+          "log_stft_l1": 5.01184,
+          "envelope_l1": 0.0308,
+          "log_spec_cosine_sim": 0.78062
+        }
+      },
+      {
+        "step": 35,
+        "metrics": {
+          "total_loss": 1.63813,
+          "spectral_convergence": 0.86645,
+          "log_stft_l1": 3.47246,
+          "envelope_l1": 0.15813,
+          "log_spec_cosine_sim": 0.88191
+        }
+      },
+      {
+        "step": 55,
+        "metrics": {
+          "total_loss": 1.49753,
+          "spectral_convergence": 0.84745,
+          "log_stft_l1": 3.08662,
+          "envelope_l1": 0.18392,
+          "log_spec_cosine_sim": 0.89941
+        }
+      },
+      {
+        "step": 70,
+        "metrics": {
+          "total_loss": 1.48686,
+          "spectral_convergence": 0.84588,
+          "log_stft_l1": 3.05752,
+          "envelope_l1": 0.18583,
+          "log_spec_cosine_sim": 0.9007
+        }
+      }
+    ]
+  }
+}

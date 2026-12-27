@@ -1,0 +1,30 @@
+{
+  "schema_id": "universal.inverse_media_grid.v1",
+  "generation": 1,
+  "cells": [
+    {
+      "cell_id": "b34511033948",
+      "regime": "music_inverse_synthesis",
+      "stage": "promoted",
+      "score": 0.9007,
+      "values": {
+        "scene_iteration_budget": 5,
+        "performer_iteration_budget": 5,
+        "music_optimization_steps": 70,
+        "sample_width_px": 320,
+        "sample_height_px": 180,
+        "render_width_px": 640,
+        "render_height_px": 360,
+        "audio_sample_rate_hz": 16000,
+        "music_learning_rate": 0.03,
+        "target_engine": "all",
+        "look_transfer_mode": "photoreal_pbr"
+      },
+      "evidence": {
+        "loss_reduction_pct": 54.02426,
+        "sheet": "music_iterative_convergence_sheet.png",
+        "midi": "reconstructed_score.mid"
+      }
+    }
+  ]
+}

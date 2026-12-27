@@ -1,0 +1,79 @@
+{
+  "schema_id": "universal.inverse_studio_run.v1",
+  "grid_schema_id": "universal.inverse_media_grid.v1",
+  "grid_generation": 1,
+  "runs": {
+    "scene": {
+      "source": "grand_canyon_summer_clouds.webm",
+      "initial_metrics": {
+        "l1": 0.3028,
+        "psnr_db": 9.0173,
+        "ssim": 0.144,
+        "chroma_err": 0.2764,
+        "edge_iou": 0.0,
+        "zone_err": 0.2819,
+        "composite_loss": 0.433
+      },
+      "final_metrics": {
+        "l1": 0.1843,
+        "psnr_db": 12.3263,
+        "ssim": 0.5901,
+        "chroma_err": 0.0182,
+        "edge_iou": 0.007,
+        "zone_err": 0.0891,
+        "composite_loss": 0.2929
+      },
+      "loss_reduction_pct": 32.3557,
+      "comparison_sheet": "outputs/scene/scene_iterative_convergence_sheet.png"
+    },
+    "performer": {
+      "source": "wild_fox_field_belarus.webm",
+      "initial_metrics": {
+        "silhouette_iou": 0.099,
+        "centroid_err_norm": 0.4111,
+        "chroma_err": 0.2887,
+        "l1": 0.3297,
+        "composite_loss": 0.5948
+      },
+      "final_metrics": {
+        "silhouette_iou": 0.2855,
+        "centroid_err_norm": 0.1409,
+        "chroma_err": 0.3054,
+        "l1": 0.3357,
+        "composite_loss": 0.4611
+      },
+      "loss_reduction_pct": 22.4781,
+      "comparison_sheet": "outputs/performer/performer_iterative_convergence_sheet.png"
+    },
+    "music": {
+      "source": "ambient_pad.wav",
+      "bpm": 150.0,
+      "note_count": 3,
+      "drum_hit_count": 1,
+      "initial_metrics": {
+        "total_loss": 3.23401,
+        "spectral_convergence": 1.71709,
+        "log_stft_l1": 6.82261,
+        "envelope_l1": 0.25117,
+        "log_spec_cosine_sim": 0.47285
+      },
+      "final_metrics": {
+        "total_loss": 1.48686,
+        "spectral_convergence": 0.84588,
+        "log_stft_l1": 3.05752,
+        "envelope_l1": 0.18583,
+        "log_spec_cosine_sim": 0.9007
+      },
+      "loss_reduction_pct": 54.02426,
+      "artifacts": {
+        "reference_wav": "outputs/music/reference_trim.wav",
+        "reconstructed_mix_wav": "outputs/music/reconstructed_mix.wav",
+        "reconstructed_harmonic_wav": "outputs/music/reconstructed_stem_harmonic.wav",
+        "reconstructed_percussive_wav": "outputs/music/reconstructed_stem_percussive.wav",
+        "midi_file": "outputs/music/reconstructed_score.mid",
+        "webaudio_synth": "outputs/music/recreated_webaudio_synth.js",
+        "comparison_sheet": "outputs/music/music_iterative_convergence_sheet.png"
+      }
+    }
+  }
+}
