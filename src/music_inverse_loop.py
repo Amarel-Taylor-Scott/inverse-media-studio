@@ -1,4 +1,4 @@
-"""Closed-loop iterative Audio/Music -> Differentiable DSP (PyTorch DDSP) & MIDI inverse synthesis harness."""
+"""Closed-loop iterative Audio/Music -> Differentiable DSP (PyTorch DDSP + GRAFX EQ + Matchering + Harmony)."""
 
 from __future__ import annotations
 
@@ -36,10 +36,11 @@ def _write_wav_mono(path: Path, samples: np.ndarray, sample_rate: int, cfg: dict
 
 def _varlen_qty(value: int, base: int) -> bytes:
     out = [value & (base - 1)]
-    value >>= int(round(math.log2(base)))
+    shift = int(round(math.log2(base)))
+    value >>= shift
     while value > 0:
         out.append((value & (base - 1)) | base)
-        value >>= int(round(math.log2(base)))
+        value >>= shift
     out.reverse()
     return bytes(out)
 
@@ -113,8 +114,148 @@ def export_midi_type1(
     return path
 
 
+def _measure_mastering_profile(samples: np.ndarray, sr: int, cfg: dict[str, Any]) -> dict[str, float]:
+    """Matchering-inspired mastering telemetry: RMS dBFS, Peak dBFS, Crest Factor, and 4-band EQ balance."""
+    eps = float(cfg["epsilon"])
+    twenty = float(cfg["twenty"])
+    db_floor = float(cfg["db_floor"])
+    prec = int(cfg["precision_digits"])
+    hundred = float(cfg["hundred"])
+
+    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** float(cfg["two"])) + eps))
+    peak = float(np.max(np.abs(samples)) + eps)
+    rms_db = max(db_floor, twenty * math.log10(rms))
+    peak_db = max(db_floor, twenty * math.log10(peak))
+    crest_db = peak_db - rms_db
+
+    spec = np.abs(np.fft.rfft(samples.astype(np.float64))) ** float(cfg["two"])
+    freqs = np.fft.rfftfreq(len(samples), d=1.0 / float(sr))
+    edges = [float(x) for x in cfg["eq_band_edges_hz"]]
+    band_energies: list[float] = []
+    for idx in range(len(edges) - 1):
+        mask = (freqs >= edges[idx]) & (freqs < edges[idx + 1])
+        band_energies.append(float(np.sum(spec[mask])) if np.any(mask) else 0.0)
+    total_e = sum(band_energies) + eps
+    pcts = [round((e / total_e) * hundred, int(cfg["two"])) for e in band_energies]
+
+    return {
+        "rms_dbfs": round(rms_db, prec),
+        "peak_dbfs": round(peak_db, prec),
+        "crest_factor_db": round(crest_db, prec),
+        "band_sub_pct": pcts[0],
+        "band_low_mid_pct": pcts[1],
+        "band_high_mid_pct": pcts[int(cfg["two"])],
+        "band_air_pct": pcts[int(cfg["three"])],
+    }
+
+
+def _analyze_harmony_and_structure(
+    freqs: np.ndarray,
+    times: np.ndarray,
+    harm_mag: np.ndarray,
+    bpm: float,
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Extracts 12-bin chroma, Krumhansl key/scale, bar-by-bar chords, and novelty section cuts."""
+    eps = float(cfg["epsilon"])
+    n_chroma = int(cfg["chroma_bins"])
+    a4_hz = float(cfg["midi_a4_hz"])
+    a4_note = float(cfg["midi_a4_note"])
+    semi = float(cfg["midi_semitones_per_octave"])
+    p_min = float(cfg["pitch_min_hz"])
+    p_max = float(cfg["pitch_max_hz"])
+    prec = int(cfg["precision_digits"])
+
+    chroma = np.zeros((n_chroma, harm_mag.shape[1]), dtype=np.float64)
+    valid = np.where((freqs >= p_min) & (freqs <= p_max))[0]
+    for b_idx in valid:
+        midi_val = a4_note + semi * math.log2(float(freqs[b_idx]) / a4_hz)
+        pc = int(round(midi_val)) % n_chroma
+        chroma[pc] += harm_mag[b_idx].astype(np.float64)
+
+    mean_chroma = np.mean(chroma, axis=1)
+    mean_chroma = mean_chroma / (float(np.linalg.norm(mean_chroma)) + eps)
+
+    maj_prof = np.array([float(x) for x in cfg["major_key_profile"]], dtype=np.float64)
+    min_prof = np.array([float(x) for x in cfg["minor_key_profile"]], dtype=np.float64)
+    maj_prof /= float(np.linalg.norm(maj_prof)) + eps
+    min_prof /= float(np.linalg.norm(min_prof)) + eps
+    names = [str(x) for x in cfg["note_names"]]
+
+    best_key = "C major"
+    best_corr = -1.0
+    for root in range(n_chroma):
+        c_maj = float(np.dot(mean_chroma, np.roll(maj_prof, root)))
+        if c_maj > best_corr:
+            best_corr = c_maj
+            best_key = f"{names[root]} major"
+        c_min = float(np.dot(mean_chroma, np.roll(min_prof, root)))
+        if c_min > best_corr:
+            best_corr = c_min
+            best_key = f"{names[root]} minor"
+
+    maj_offs = [int(x) for x in cfg["major_triad_offsets"]]
+    min_offs = [int(x) for x in cfg["minor_triad_offsets"]]
+    chord_templates: list[tuple[str, np.ndarray]] = []
+    for root in range(n_chroma):
+        v_maj = np.zeros(n_chroma, dtype=np.float64)
+        v_min = np.zeros(n_chroma, dtype=np.float64)
+        for o in maj_offs:
+            v_maj[(root + o) % n_chroma] = 1.0
+        for o in min_offs:
+            v_min[(root + o) % n_chroma] = 1.0
+        v_maj /= float(np.linalg.norm(v_maj)) + eps
+        v_min /= float(np.linalg.norm(v_min)) + eps
+        chord_templates.append((names[root], v_maj))
+        chord_templates.append((f"{names[root]}m", v_min))
+
+    bar_sec = (float(cfg["sixty"]) / max(1.0, float(bpm))) * float(cfg["beats_per_bar"])
+    total_dur = float(times[-1]) if len(times) else 0.0
+    n_bars = max(1, int(math.ceil(total_dur / max(eps, bar_sec))))
+    chords: list[dict[str, Any]] = []
+    for b_i in range(n_bars):
+        t0 = float(b_i) * bar_sec
+        t1 = min(total_dur, t0 + bar_sec)
+        sel = (times >= t0) & (times <= t1 + eps)
+        if not np.any(sel):
+            continue
+        vec = np.mean(chroma[:, sel], axis=1)
+        vec = vec / (float(np.linalg.norm(vec)) + eps)
+        top_label = names[0]
+        top_score = -1.0
+        for lbl, tmpl in chord_templates:
+            sc = float(np.dot(vec, tmpl))
+            if sc > top_score:
+                top_score = sc
+                top_label = lbl
+        chords.append(
+            {
+                "bar": b_i + 1,
+                "start_sec": round(t0, prec),
+                "end_sec": round(t1, prec),
+                "chord": top_label,
+                "confidence": round(max(0.0, top_score), prec),
+            }
+        )
+
+    chroma_norm = chroma / (np.linalg.norm(chroma, axis=0, keepdims=True) + eps)
+    novelty = np.sqrt(np.sum(np.diff(chroma_norm, axis=1, prepend=chroma_norm[:, :1]) ** float(cfg["two"]), axis=0))
+    nov_thr = float(np.mean(novelty) + float(cfg["novelty_peak_sigma"]) * np.std(novelty))
+    min_dist = max(1, int(round(len(times) / max(1.0, float(n_bars * int(cfg["two"]))))))
+    peaks, _ = scipy.signal.find_peaks(novelty, height=nov_thr, distance=min_dist)
+    boundaries = [round(float(times[int(p)]), prec) for p in peaks]
+
+    return {
+        "detected_key": best_key,
+        "key_confidence": round(max(0.0, best_corr), prec),
+        "bar_duration_sec": round(bar_sec, prec),
+        "chord_progression": chords,
+        "section_boundaries_sec": boundaries,
+    }
+
+
 def _analyze_reference_audio(samples: np.ndarray, sr: int, cfg: dict[str, Any]) -> dict[str, Any]:
-    """Decomposes audio into HPSS stems, BPM, percussive onsets, and polyphonic pitch contours."""
+    """Decomposes audio into HPSS stems, BPM, onsets, polyphonic pitches, chords, and mastering telemetry."""
     eps = float(cfg["epsilon"])
     n_fft = int(cfg["hpss_n_fft"])
     hop = int(cfg["hpss_hop_length"])
@@ -250,11 +391,16 @@ def _analyze_reference_audio(samples: np.ndarray, sr: int, cfg: dict[str, Any]) 
             vel = int(round(float(cfg["midi_velocity_min"]) + min(1.0, mean_a) * float(cfg["midi_velocity_max"] - cfg["midi_velocity_min"])))
             notes.append({"voice": v_i, "midi_note": cur_note, "start_sec": round(cur_start, prec), "end_sec": round(float(n_ctrl_frames) * hop_sec, prec), "velocity": vel})
 
+    harmony = _analyze_harmony_and_structure(freqs, times, harm_mag, bpm, cfg)
+    mastering = _measure_mastering_profile(samples, sr, cfg)
+
     return {
         "bpm": round(bpm, int(cfg["two"])),
         "duration_sec": round(len(samples) / float(sr), prec),
         "drum_hits": drum_hits,
         "notes": notes,
+        "harmony": harmony,
+        "reference_mastering": mastering,
         "voice_freqs": voice_freqs,
         "voice_amps": voice_amps,
         "ref_harmonic": ref_harmonic,
@@ -263,7 +409,7 @@ def _analyze_reference_audio(samples: np.ndarray, sr: int, cfg: dict[str, Any]) 
 
 
 class DifferentiableMusicSynth(nn.Module):
-    """PyTorch Differentiable DSP synthesizer (additive harmonics + sub-bass + drums + reverb)."""
+    """PyTorch Differentiable DSP synth with BLAS harmonic bank, drums, reverb, and GRAFX 4-band FFT EQ."""
 
     def __init__(
         self,
@@ -325,7 +471,6 @@ class DifferentiableMusicSynth(nn.Module):
         self.register_buffer("drum_mid_basis", drum_mid)
         self.register_buffer("drum_hi_basis", drum_hi)
 
-        # Precompute harmonic partial basis signals flattened for fast BLAS matmul inside autograd
         basis_list = []
         for v_i in range(n_voices):
             ph_v = base_phase_0[v_i].unsqueeze(0) * self.partial_indices.unsqueeze(1)
@@ -334,14 +479,28 @@ class DifferentiableMusicSynth(nn.Module):
         self.register_buffer("harmonic_basis_flat", harm_basis)
         self.register_buffer("sub_basis", torch.sin(base_phase_0[0] * float(cfg["half"])) * va_up[0])
 
-        # Learnable DSP parameters (initialized off-target so optimization visibly converges!)
+        # Precompute GRAFX-style 4-band soft frequency-domain EQ weights
+        rfft_freqs = torch.fft.rfftfreq(self.n_samples, d=1.0 / float(sr))
+        edges = [float(x) for x in cfg["eq_band_edges_hz"]]
+        eq_masks = []
+        for idx in range(len(edges) - 1):
+            lo, hi = edges[idx], edges[idx + 1]
+            m = ((rfft_freqs >= lo) & (rfft_freqs < hi)).to(torch.float32)
+            eq_masks.append(m)
+        eq_masks[-1] = torch.clamp(eq_masks[-1] + (rfft_freqs >= edges[-1]).to(torch.float32), 0.0, 1.0)
+        self.register_buffer("eq_band_masks", torch.stack(eq_masks, dim=0))
+
         self.log_partial_weights = nn.Parameter(torch.zeros(n_voices, n_partials) - float(cfg["two"]))
         self.voice_gains = nn.Parameter(torch.full((n_voices,), float(cfg["half"]) * float(cfg["half"])))
         self.sub_bass_gain = nn.Parameter(torch.tensor(0.0))
         self.drum_gains = nn.Parameter(torch.zeros(int(cfg["three"])))
         self.reverb_gains = nn.Parameter(torch.full((int(cfg["reverb_taps"]),), -float(cfg["three"])))
+        self.eq_band_raw = nn.Parameter(torch.zeros(len(edges) - 1))
         self.master_gain = nn.Parameter(torch.tensor(float(cfg["half"])))
         self.warmth_drive = nn.Parameter(torch.tensor(1.0))
+
+    def eq_gains_db(self) -> torch.Tensor:
+        return torch.tanh(self.eq_band_raw) * float(self.cfg["eq_max_boost_db"])
 
     def forward(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         eps = float(self.cfg["epsilon"])
@@ -363,8 +522,14 @@ class DifferentiableMusicSynth(nn.Module):
             delayed = F.pad(dry[:-d_samp], (d_samp, 0))
             wet = wet + tap_weights[t_i] * delayed
 
+        # GRAFX-inspired differentiable 4-band mastering FFT EQ
+        eq_db = self.eq_gains_db()
+        eq_lin = torch.pow(torch.tensor(float(self.cfg["ten"])), eq_db / float(self.cfg["twenty"]))
+        eq_curve = torch.matmul(eq_lin.unsqueeze(0), self.eq_band_masks).squeeze(0)
+        wet_eq = torch.fft.irfft(torch.fft.rfft(wet) * eq_curve, n=self.n_samples)
+
         drive = F.softplus(self.warmth_drive) + eps
-        mix = F.softplus(self.master_gain) * torch.tanh(wet * drive) / torch.tanh(drive)
+        mix = F.softplus(self.master_gain) * torch.tanh(wet_eq * drive) / torch.tanh(drive)
         return mix, harm_total, perc_out
 
 
@@ -467,13 +632,14 @@ def _spectrogram_rgb(samples: np.ndarray, sr: int, cfg: dict[str, Any], sheet_cf
     t2 = np.clip((norm - half) / half, 0.0, 1.0)[..., None]
     low = bg * (1.0 - t1) + acc * t1
     rgb = np.where(norm[..., None] <= half, low, acc * (1.0 - t2) + warn * t2)
-    return np.clip(rgb, 0.0, float(cfg["hundred"]) * float(cfg["two"]) + float(cfg["sixty"]) - float(cfg["three"] + cfg["two"])).astype(np.uint8)
+    bmax = float(cfg["hundred"]) * float(cfg["two"]) + float(cfg["sixty"]) - float(cfg["three"] + cfg["two"])
+    return np.clip(rgb, 0.0, bmax).astype(np.uint8)
 
 
 def _emit_webaudio_synth(blueprint: dict[str, Any], out_path: Path) -> Path:
     """Emits a zero-dependency browser WebAudio synthesizer with Recreated & Original-Variation modes."""
     payload = json.dumps(blueprint, indent=1 + 1)
-    js = f"""// Auto-generated by inverse-media-studio PyTorch DDSP Inverse Synthesis Loop
+    js = f"""// Auto-generated by inverse-media-studio v2 PyTorch DDSP + GRAFX EQ Loop
 export const MUSIC_BLUEPRINT = {payload};
 
 export function playRecreatedTrack(audioCtx, options = {{}}) {{
@@ -495,11 +661,11 @@ export function playRecreatedTrack(audioCtx, options = {{}}) {{
     const filt = audioCtx.createBiquadFilter();
     const env = audioCtx.createGain();
     osc.type = oscType;
-    osc.frequency.setValueAtTime(midiToHz(n.midi_note), now + n.start_sec / tempoScale);
-    filt.type = 'lowpass';
-    filt.frequency.setValueAtTime(variationMode ? 2400 : 1650, now + n.start_sec / tempoScale);
     const t0 = now + n.start_sec / tempoScale;
     const t1 = Math.max(t0 + 0.06, now + n.end_sec / tempoScale);
+    osc.frequency.setValueAtTime(midiToHz(n.midi_note), t0);
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(variationMode ? 2400 : 1650, t0);
     const amp = Math.min(0.22, (n.velocity / 127) * 0.22);
     env.gain.setValueAtTime(0.0001, t0);
     env.gain.linearRampToValueAtTime(amp, t0 + 0.02);
@@ -538,10 +704,11 @@ def run_music_inverse_loop(
     output_dir: Path,
     *,
     cell_overrides: dict[str, Any] | None = None,
+    root_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Runs PyTorch Differentiable DSP (DDSP) iterative inverse synthesis on a real audio track."""
+    """Runs PyTorch DDSP + GRAFX EQ + Harmony/Mastering inverse synthesis on a real audio track."""
     cell = grid.resolve_cell(cell_overrides)
-    rec = ledger.register("music_inverse_synthesis", cell)
+    rec = ledger.register("music_inverse_synthesis_v2", cell)
     ledger.advance(rec.cell_id, "applicable")
     ledger.advance(rec.cell_id, "proposed")
     ledger.advance(rec.cell_id, "dispatched")
@@ -551,6 +718,7 @@ def run_music_inverse_loop(
     sr = int(cell["audio_sample_rate_hz"])
     lr = float(cell["music_learning_rate"])
     total_steps = int(cell["music_optimization_steps"])
+    repo_root = root_dir if root_dir is not None else Path(__file__).resolve().parent.parent
 
     torch.manual_seed(int(cfg["default_seed"]))
     ref_samples = decode_audio_mono(
@@ -624,28 +792,40 @@ def run_music_inverse_loop(
         int(cfg["precision_digits"]),
     )
 
+    harmony = analysis["harmony"]
+    recon_mastering = _measure_mastering_profile(final_audio, sr, cfg)
     sheet_path = save_comparison_grid(
         [
-            (f"Reference Audio Spectrogram ({analysis['bpm']} BPM)", ref_spec),
+            (f"Reference ({analysis['bpm']} BPM, {harmony['detected_key']})", ref_spec),
             (f"Step 0 Init DDSP (MR-STFT={init_m['total_loss']}, Cos={init_m['log_spec_cosine_sim']})", s0_spec),
-            (f"Step {total_steps} Converged DDSP (MR-STFT={fin_m['total_loss']}, Cos={fin_m['log_spec_cosine_sim']})", fin_spec),
-            (f"Residual Difference Spectrum (Loss Drop={red_pct}%)", res_spec),
+            (f"Step {total_steps} DDSP+EQ (MR-STFT={fin_m['total_loss']}, Cos={fin_m['log_spec_cosine_sim']})", fin_spec),
+            (f"Residual Spectrum (Loss Drop={red_pct}%)", res_spec),
         ],
         output_dir / "music_iterative_convergence_sheet.png",
         sheet_cfg,
         cols=int(cfg["two"]),
-        title=f"Iterative PyTorch DDSP Music Inverse Synthesis ({audio_path.name})",
+        title=f"Iterative PyTorch DDSP + GRAFX EQ Music Synthesis ({audio_path.name})",
     )
 
     prec = int(cfg["precision_digits"])
+    eq_vals = [round(float(x), prec) for x in synth.eq_gains_db().detach().cpu().tolist()]
     blueprint = {
-        "schema_id": "universal.acoustic_score_blueprint.v1",
+        "schema_id": "universal.acoustic_score_blueprint.v2",
         "source_audio": audio_path.name,
         "sample_rate_hz": sr,
         "bpm": analysis["bpm"],
         "duration_sec": analysis["duration_sec"],
         "note_count": len(analysis["notes"]),
         "drum_hit_count": len(analysis["drum_hits"]),
+        "harmony": harmony,
+        "reference_mastering": analysis["reference_mastering"],
+        "reconstructed_mastering": recon_mastering,
+        "learned_eq_db": {
+            "sub_db": eq_vals[0],
+            "low_mid_db": eq_vals[1],
+            "high_mid_db": eq_vals[int(cfg["two"])],
+            "air_db": eq_vals[int(cfg["three"])],
+        },
         "learned_voice_gains": [round(float(x), prec) for x in F.softplus(synth.voice_gains).detach().cpu().tolist()],
         "learned_drum_gains": [round(float(x), prec) for x in F.softplus(synth.drum_gains).detach().cpu().tolist()],
         "learned_master_gain": round(float(F.softplus(synth.master_gain).item()), prec),
@@ -656,6 +836,9 @@ def run_music_inverse_loop(
     }
     webaudio_path = _emit_webaudio_synth(blueprint, output_dir / "recreated_webaudio_synth.js")
 
+    def _rel(p: Path) -> str:
+        return str(p.relative_to(repo_root)) if p.is_relative_to(repo_root) else p.name
+
     result = {
         "source_audio": audio_path.name,
         "sample_rate_hz": sr,
@@ -663,18 +846,22 @@ def run_music_inverse_loop(
         "duration_sec": analysis["duration_sec"],
         "note_count": len(analysis["notes"]),
         "drum_hit_count": len(analysis["drum_hits"]),
+        "harmony": harmony,
+        "reference_mastering": analysis["reference_mastering"],
+        "reconstructed_mastering": recon_mastering,
+        "learned_eq_db": blueprint["learned_eq_db"],
         "initial_metrics": init_m,
         "final_metrics": fin_m,
         "loss_reduction_pct": red_pct,
         "history": history,
         "artifacts": {
-            "reference_wav": str(ref_wav),
-            "reconstructed_mix_wav": str(rec_wav),
-            "reconstructed_harmonic_wav": str(harm_wav),
-            "reconstructed_percussive_wav": str(perc_wav),
-            "midi_file": str(midi_path),
-            "webaudio_synth": str(webaudio_path),
-            "comparison_sheet": str(sheet_path),
+            "reference_wav": _rel(ref_wav),
+            "reconstructed_mix_wav": _rel(rec_wav),
+            "reconstructed_harmonic_wav": _rel(harm_wav),
+            "reconstructed_percussive_wav": _rel(perc_wav),
+            "midi_file": _rel(midi_path),
+            "webaudio_synth": _rel(webaudio_path),
+            "comparison_sheet": _rel(sheet_path),
         },
         "blueprint": blueprint,
     }
@@ -683,6 +870,6 @@ def run_music_inverse_loop(
     (output_dir / "music_convergence_report.json").write_text(json.dumps(result, indent=int(cfg["two"])), encoding="utf-8")
 
     ledger.advance(rec.cell_id, "evaluated", score=fin_m["log_spec_cosine_sim"], evidence={"loss_reduction_pct": red_pct})
-    ledger.advance(rec.cell_id, "verified", evidence={"sheet": sheet_path.name, "midi": midi_path.name})
+    ledger.advance(rec.cell_id, "verified", evidence={"sheet": sheet_path.name, "midi": midi_path.name, "key": harmony["detected_key"]})
     ledger.advance(rec.cell_id, "promoted")
     return result

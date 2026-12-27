@@ -19,15 +19,15 @@ Instead of one-shot guessing, **Inverse Media Studio** runs **closed-loop analys
 
 ## Quickstart (Runs Locally on CPU, Zero Paid APIs)
 
-## Measured Local CPU Convergence Proof
+## Measured Local CPU Convergence Proof (v2.0)
 
-Every number below comes directly from real local execution in `outputs/` (visual sheets embedded in [index.html](index.html)):
+Every number below comes directly from real local execution in `outputs/` (visual sheets embedded in [index.html](index.html)); see [REVERSE_ENGINEERING_TOOLKIT_INSPIRATION.md](docs/REVERSE_ENGINEERING_TOOLKIT_INSPIRATION.md) for the 16 open-source video and music reverse-engineering systems that inspired v2.0:
 
 | Pipeline | Real Reference Media | Iter 0 / Step 0 | Final Iter / Step | Measured Improvement |
 |---|---|---|---|---|
-| **1. Scene Inverse Loop** | `grand_canyon_summer_clouds.webm` (CC-BY/PD) | Loss `0.4330`, PSNR `9.02 dB`, SSIM `0.1440`, Chroma `0.2764` | Loss `0.2929`, PSNR `12.33 dB`, SSIM `0.5901`, Chroma `0.0182` | **-32.36% loss**, **4.1x SSIM**, **15.2x chroma match** |
-| **2. Performer Inverse Loop** | `wild_fox_field_belarus.webm` (CC-BY-4.0) | Loss `0.5948`, Silhouette IoU `0.0990`, Centroid Err `0.4111` | Loss `0.4611`, Silhouette IoU `0.2855`, Centroid Err `0.1409` | **-22.48% loss**, **2.88x Silhouette IoU**, **2.92x tighter centroid** |
-| **3. PyTorch DDSP Music Loop** | `ambient_pad.wav` (polyphonic harmonic score) | MR-STFT `3.2340`, Log-STFT L1 `6.8226`, Log-Spec Cosine `0.4729` | MR-STFT `1.4869`, Log-STFT L1 `3.0575`, Log-Spec Cosine `0.9007` | **-54.02% MR-STFT loss**, **0.901 spectral cosine similarity**, valid SMF Type-1 `.mid` + WebAudio synth |
+| **1. Scene Inverse Loop v2** (`Intrinsic PBR + Horizon Lock`) | `grand_canyon_summer_clouds.webm` (CC-BY/PD) | Loss `0.4307`, PSNR `9.06 dB`, SSIM `0.1337`, Chroma `0.2724` | Loss `0.2859`, PSNR `12.96 dB`, SSIM `0.6563`, Chroma `0.0087` | **-33.62% loss**, **4.91x SSIM**, **31.3x chroma match** |
+| **2. Performer Inverse Loop v2** (`Dual-Pass G-Buffer Mask`) | `wild_fox_field_belarus.webm` (CC-BY-4.0) | Loss `0.5917`, G-Buffer IoU `0.0050`, Centroid Err `0.1839`, Chroma `0.2887` | Loss `0.4556`, G-Buffer IoU `0.1016`, Centroid Err `0.0530`, Chroma `0.0232` | **-23.00% loss**, **20.3x G-Buffer IoU**, **3.47x tighter centroid**, **12.4x chroma** |
+| **3. PyTorch DDSP + GRAFX EQ Music Loop v2** | `fullband_120bpm_am_f_c_g.wav` (120 BPM drums + bass + Am-F-C-G chords + lead) | MR-STFT `2.9602`, Spec Conv `3.2823`, Env L1 `0.3668`, Cos `-0.0588` | MR-STFT `1.0892`, Spec Conv `0.7384`, Env L1 `0.0394`, Cos `0.7621` | **-63.20% MR-STFT loss**, **9.3x envelope match**, **120.97 BPM + A minor key recovered**, **46 MIDI notes + 15 drum hits**, learned 4-band GRAFX EQ |
 
 ```bash
 # 1. Run mechanical AST conformance gates + PyTorch DDSP & multi-engine unit tests

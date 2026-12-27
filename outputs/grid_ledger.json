@@ -3,6 +3,79 @@
   "generation": 1,
   "cells": [
     {
+      "cell_id": "272267993eef",
+      "regime": "scene_inverse_render_v2",
+      "stage": "promoted",
+      "score": 0.7141,
+      "values": {
+        "scene_iteration_budget": 5,
+        "performer_iteration_budget": 5,
+        "music_optimization_steps": 70,
+        "sample_width_px": 320,
+        "sample_height_px": 180,
+        "render_width_px": 640,
+        "render_height_px": 360,
+        "audio_sample_rate_hz": 16000,
+        "music_learning_rate": 0.03,
+        "target_engine": "all",
+        "look_transfer_mode": "photoreal_pbr"
+      },
+      "evidence": {
+        "loss_reduction_pct": 33.6197,
+        "sheet": "scene_iterative_convergence_sheet.png",
+        "psnr_db": 12.9647
+      }
+    },
+    {
+      "cell_id": "b2f2e7fb60ff",
+      "regime": "performer_inverse_render",
+      "stage": "promoted",
+      "score": 0.5444,
+      "values": {
+        "scene_iteration_budget": 5,
+        "performer_iteration_budget": 5,
+        "music_optimization_steps": 70,
+        "sample_width_px": 320,
+        "sample_height_px": 180,
+        "render_width_px": 640,
+        "render_height_px": 360,
+        "audio_sample_rate_hz": 16000,
+        "music_learning_rate": 0.03,
+        "target_engine": "all",
+        "look_transfer_mode": "photoreal_pbr"
+      },
+      "evidence": {
+        "loss_reduction_pct": 23.0015,
+        "sheet": "performer_iterative_convergence_sheet.png",
+        "silhouette_iou": 0.1016
+      }
+    },
+    {
+      "cell_id": "6038463685e5",
+      "regime": "music_inverse_synthesis_v2",
+      "stage": "promoted",
+      "score": 0.76208,
+      "values": {
+        "scene_iteration_budget": 5,
+        "performer_iteration_budget": 5,
+        "music_optimization_steps": 70,
+        "sample_width_px": 320,
+        "sample_height_px": 180,
+        "render_width_px": 640,
+        "render_height_px": 360,
+        "audio_sample_rate_hz": 16000,
+        "music_learning_rate": 0.03,
+        "target_engine": "all",
+        "look_transfer_mode": "photoreal_pbr"
+      },
+      "evidence": {
+        "loss_reduction_pct": 63.20464,
+        "sheet": "music_iterative_convergence_sheet.png",
+        "midi": "reconstructed_score.mid",
+        "key": "A minor"
+      }
+    },
+    {
       "cell_id": "b34511033948",
       "regime": "music_inverse_synthesis",
       "stage": "promoted",

@@ -177,22 +177,22 @@ def _compute_performer_metrics(
     ref_rgb: np.ndarray,
     ref_mask: np.ndarray,
     cand_rgb: np.ndarray,
-    bg_rgb: list[int],
+    cand_mask_u8: np.ndarray,
     cfg: dict[str, Any],
 ) -> dict[str, float]:
-    """Measures foreground silhouette IoU, centroid alignment, chroma fidelity, and composite loss."""
+    """Measures dual-pass G-buffer silhouette IoU, centroid alignment, chroma fidelity, and composite loss."""
     bmax = float(cfg["byte_max"])
     eps = float(cfg["epsilon"])
     if cand_rgb.shape != ref_rgb.shape:
         cand_im = Image.fromarray(cand_rgb).resize((ref_rgb.shape[1], ref_rgb.shape[0]), Image.Resampling.BILINEAR)
         cand_rgb = np.asarray(cand_im, dtype=np.uint8)
+    if cand_mask_u8.shape != ref_mask.shape:
+        mask_im = Image.fromarray(cand_mask_u8).resize((ref_mask.shape[1], ref_mask.shape[0]), Image.Resampling.NEAREST)
+        cand_mask_u8 = np.asarray(mask_im, dtype=np.uint8)
 
-    bg = np.array(bg_rgb, dtype=np.float32) / bmax
     cand_f = cand_rgb.astype(np.float32) / bmax
     ref_f = ref_rgb.astype(np.float32) / bmax
-
-    dist_bg = np.mean(np.abs(cand_f - bg[None, None, :]), axis=-1)
-    cand_mask = (dist_bg >= float(np.percentile(dist_bg, float(cfg["mask_diff_percentile"])))).astype(np.float32)
+    cand_mask = (cand_mask_u8.astype(np.float32) / bmax >= float(cfg["half"])).astype(np.float32)
 
     inter = float(np.sum(ref_mask * cand_mask))
     union = float(np.sum(np.clip(ref_mask + cand_mask, 0.0, 1.0))) + eps
@@ -286,7 +286,8 @@ def run_performer_inverse_loop(
             mid_img = None
             for idx in kf_indices:
                 rendered = renderer.render_performer(bp, idx)
-                m = _compute_performer_metrics(frames[idx], masks[idx], rendered, bp["backdrop_rgb"], cfg)
+                rendered_mask = renderer.render_performer_mask(bp, idx)
+                m = _compute_performer_metrics(frames[idx], masks[idx], rendered, rendered_mask, cfg)
                 per_kf.append(m)
                 if idx == mid_kf:
                     mid_img = rendered
@@ -367,6 +368,7 @@ def run_performer_inverse_loop(
         int(cfg["precision_digits"]),
     )
 
+    rel_sheet = str(sheet_path.relative_to(repo_root)) if sheet_path.is_relative_to(repo_root) else sheet_path.name
     result = {
         "source_video": video_path.name,
         "source_meta": meta,
@@ -376,7 +378,7 @@ def run_performer_inverse_loop(
         "loss_reduction_pct": red_pct,
         "iterations": history,
         "blueprint": current_bp,
-        "comparison_sheet": str(sheet_path),
+        "comparison_sheet": rel_sheet,
     }
 
     (output_dir / "performer_blueprint.json").write_text(json.dumps(current_bp, indent=int(cfg["two"])), encoding="utf-8")

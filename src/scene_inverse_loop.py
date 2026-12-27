@@ -1,4 +1,4 @@
-"""Closed-loop iterative Video-to-3D Scene inverse rendering harness (grid-governed)."""
+"""Closed-loop iterative Video-to-3D Scene inverse rendering harness v2 (Intrinsic PBR + Horizon Lock)."""
 
 from __future__ import annotations
 
@@ -38,13 +38,57 @@ def _encode_rgb_data_uri(arr: np.ndarray, target_w: int, target_h: int) -> str:
     return f"data:image/png;base64,{b64}"
 
 
+def _synthesize_intrinsic_pbr_maps(
+    surface_rgb: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[str, str]:
+    """Synthesizes tangent-space RGB normal map and micro-roughness map from surface gradients."""
+    bmax = float(cfg["byte_max"])
+    eps = float(cfg["epsilon"])
+    half = float(cfg["half"])
+    strength = float(cfg["normal_map_strength"])
+    luma = rgb_to_luma(surface_rgb.astype(np.float32) / bmax, cfg)
+    gx = np.diff(luma, axis=1, prepend=luma[:, :1]) * strength
+    gy = np.diff(luma, axis=0, prepend=luma[:1, :]) * strength
+    nx = -gx
+    ny = -gy
+    nz = np.ones_like(luma)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + eps)
+    n_rgb = np.stack([(nx * inv_len * half + half), (ny * inv_len * half + half), (nz * inv_len * half + half)], axis=-1)
+    n_u8 = np.clip(n_rgb * bmax, 0.0, bmax).astype(np.uint8)
+
+    local_detail = np.hypot(gx, gy)
+    r_base = float(cfg["roughness_base"])
+    r_gain = float(cfg["roughness_detail_gain"])
+    r_val = np.clip(r_base + local_detail * r_gain, 0.0, 1.0)
+    r_u8 = np.clip(np.repeat(r_val[..., None], int(cfg["three"]), axis=-1) * bmax, 0.0, bmax).astype(np.uint8)
+
+    tex_w = int(cfg["projection_tex_width"])
+    tex_h = int(cfg["projection_tex_height"])
+    return _encode_rgb_data_uri(n_u8, tex_w, tex_h), _encode_rgb_data_uri(r_u8, tex_w, tex_h)
+
+
+def _detect_shot_cuts(luma_frames: np.ndarray, fps: float, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Detects temporal shot boundaries via frame-to-frame luminance delta threshold."""
+    thr = float(cfg["shot_cut_delta_threshold"])
+    prec = int(cfg["precision_digits"])
+    cuts: list[float] = []
+    for idx in range(1, luma_frames.shape[0]):
+        delta = float(np.mean(np.abs(luma_frames[idx] - luma_frames[idx - 1])))
+        if delta >= thr:
+            cuts.append(round(float(idx) / max(1.0, float(fps)), prec))
+    dur = float(luma_frames.shape[0]) / max(1.0, float(fps))
+    asl = dur / float(len(cuts) + 1)
+    return {"cut_count": len(cuts), "cut_timestamps_sec": cuts, "avg_shot_len_sec": round(asl, prec)}
+
+
 def _extract_scene_priors(
     frames: np.ndarray,
     cfg: dict[str, Any],
     *,
     scale_anchor_mm: float | None = None,
 ) -> dict[str, Any]:
-    """Extracts camera trajectory, horizon line, multi-zone palette, relief field, and projected textures."""
+    """Extracts camera trajectory, shot rhythm, horizon line, relief field, and intrinsic PBR maps."""
     n_frames, h, w, _ = frames.shape
     bmax = float(cfg["byte_max"])
     eps = float(cfg["epsilon"])
@@ -52,6 +96,7 @@ def _extract_scene_priors(
     prec = int(cfg["precision_digits"])
 
     luma_frames = np.mean(frames.astype(np.float32) / bmax, axis=-1)
+    shot_rhythm = _detect_shot_cuts(luma_frames, float(cfg["sample_fps"]), cfg)
     traj: list[dict[str, float]] = [{"dx": 0.0, "dy": 0.0, "zoom": 0.0}]
     cum_dx = 0.0
     cum_dy = 0.0
@@ -87,6 +132,7 @@ def _extract_scene_priors(
     tex_h = int(cfg["projection_tex_height"])
     sky_data_uri = _encode_rgb_data_uri(sky_crop, tex_w, max(int(cfg["eight"]), tex_h // int(cfg["two"])))
     gnd_data_uri = _encode_rgb_data_uri(gnd_crop, tex_w, tex_h)
+    normal_uri, rough_uri = _synthesize_intrinsic_pbr_maps(gnd_crop, cfg)
 
     r_cols = int(cfg["relief_grid_cols"])
     r_rows = int(cfg["relief_grid_rows"])
@@ -131,22 +177,6 @@ def _extract_scene_priors(
             }
         )
 
-    cloud_bands: list[dict[str, Any]] = []
-    n_clouds = int(cfg["four"])
-    for idx in range(n_clouds):
-        frac = (float(idx) + float(cfg["half"])) / float(n_clouds) - float(cfg["half"])
-        cloud_bands.append(
-            {
-                "x": round(frac * float(cfg["ten"]) * float(cfg["eight"]), prec),
-                "y": round(float(cfg["twelve"]) * float(cfg["two"]) + float(idx % int(cfg["two"])) * float(cfg["four"]), prec),
-                "z": round(-float(cfg["ten"]) * float(cfg["six"]), prec),
-                "r": round(float(cfg["six"]) + float(idx % int(cfg["three"])), prec),
-                "sx": round(float(cfg["three"]), prec),
-                "sy": round(float(cfg["half"]), prec),
-                "sz": round(float(cfg["two"]), prec),
-            }
-        )
-
     scale_mode = "calibrated_metric_mm" if scale_anchor_mm is not None else "uncalibrated_relative"
     unit_scale_mm = float(scale_anchor_mm) if scale_anchor_mm is not None else (
         float(cfg["default_scale_unit_m"]) * float(cfg["mm_per_meter"])
@@ -155,7 +185,8 @@ def _extract_scene_priors(
     pitch_from_horizon = (horizon_frac - float(cfg["half"])) * float(cfg["twelve"])
 
     return {
-        "schema_id": "universal.scene_blueprint.v1",
+        "schema_id": "universal.scene_blueprint.v2",
+        "shot_rhythm": shot_rhythm,
         "scale_calibration": {
             "mode": scale_mode,
             "scene_span_mm": round(unit_scale_mm, prec),
@@ -166,43 +197,45 @@ def _extract_scene_priors(
             ),
         },
         "horizon_frac": round(horizon_frac, prec),
+        "horizon_skirt_lift": float(cfg["horizon_skirt_lift"]),
         "camera_fov_deg": float(cfg["camera_fov_deg_init"]),
         "camera_height": float(cfg["twelve"]),
         "camera_dist": float(cfg["twelve"]) * float(cfg["two"]),
         "horizon_target_y": float(cfg["ten"]),
         "camera_pitch_offset": round(pitch_from_horizon, prec),
         "sky_vertical_offset": 0.0,
-        "exposure": 1.0,
+        "exposure": 1.0 + float(cfg["half"]) * float(cfg["half"]),
         "sky_top_rgb": sky_top_rgb,
         "sky_mid_rgb": sky_mid_rgb,
         "sky_horizon_rgb": sky_hor_rgb,
         "fog_rgb": sky_hor_rgb,
-        "fog_density": 1.0 / (float(cfg["hundred"]) * float(cfg["three"])),
+        "fog_density": 1.0 / (float(cfg["hundred"]) * float(cfg["four"])),
         "ground_rgb": ground_rgb,
         "midground_rgb": midground_rgb,
         "sun_rgb": cloud_rgb,
-        "sun_intensity": 1.0 + float(cfg["half"]),
+        "sun_intensity": 1.0 + float(cfg["half"]) + float(cfg["half"]) * float(cfg["half"]),
         "sun_azimuth_deg": round(sun_az, prec),
         "sun_elevation_deg": float(cfg["ten"]) * float(cfg["three"]),
-        "hemi_intensity": 1.0 + float(cfg["half"]) * float(cfg["half"]),
+        "hemi_intensity": 1.0 + float(cfg["half"]),
         "surface_roughness": 1.0 - float(cfg["half"]) * float(cfg["half"]),
         "surface_metalness": 1.0 / (float(cfg["ten"]) * float(cfg["two"])),
         "relief_cols": r_cols,
         "relief_rows": r_rows,
         "relief_amplitude": float(cfg["ten"]),
-        "terrain_base_y": -float(cfg["three"]),
+        "terrain_base_y": -float(cfg["two"]),
         "relief_heights": relief_heights,
         "relief_colors": relief_colors,
         "structure_scale": 1.0,
         "structures": structures,
         "cloud_rgb": cloud_rgb,
-        "cloud_opacity": float(cfg["half"]),
-        "cloud_bands": cloud_bands,
         "camera_trajectory": traj,
         "use_sky_dome_map": True,
         "use_projected_albedo": True,
+        "use_intrinsic_pbr": True,
         "sky_projection_data_uri": sky_data_uri,
         "ground_projection_data_uri": gnd_data_uri,
+        "normal_map_data_uri": normal_uri,
+        "roughness_map_data_uri": rough_uri,
         "look_transfer_mode": "photoreal_pbr",
     }
 
@@ -217,15 +250,16 @@ def _corrupt_initial_guess(priors: dict[str, Any], cfg: dict[str, Any]) -> dict[
     bp["camera_pitch_offset"] = float(cfg["ten"]) + float(cfg["four"])
     bp["exposure"] = float(cfg["half"]) + float(cfg["half"]) * float(cfg["half"])
     bp["relief_amplitude"] = float(cfg["two"])
+    bp["horizon_skirt_lift"] = 0.0
     bp["structure_scale"] = float(cfg["half"])
     bp["fog_density"] = 1.0 / (float(cfg["hundred"]) * float(cfg["two"]))
     bp["sky_top_rgb"] = neutral
     bp["sky_mid_rgb"] = neutral
     bp["sky_horizon_rgb"] = neutral
     bp["fog_rgb"] = neutral
-    bp["cloud_opacity"] = 0.0
     bp["use_sky_dome_map"] = False
     bp["use_projected_albedo"] = False
+    bp["use_intrinsic_pbr"] = False
     return bp
 
 
@@ -239,9 +273,9 @@ def run_scene_inverse_loop(
     scale_anchor_mm: float | None = None,
     root_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Runs headless Playwright Three.js closed-loop inverse rendering on a real video."""
+    """Runs headless Playwright Three.js closed-loop inverse rendering v2 on a real video."""
     cell = grid.resolve_cell(cell_overrides)
-    rec = ledger.register("scene_inverse_render", cell)
+    rec = ledger.register("scene_inverse_render_v2", cell)
     ledger.advance(rec.cell_id, "applicable")
     ledger.advance(rec.cell_id, "proposed")
     ledger.advance(rec.cell_id, "dispatched")
@@ -298,9 +332,9 @@ def run_scene_inverse_loop(
         panel_images.append((f"Iter 0 Blockout (L={best_metrics['composite_loss']}, PSNR={best_metrics['psnr_db']}dB)", best_render_mid))
 
         refinement_groups = [
-            ("camera_horizon_and_sky_gradient", ["camera_fov_deg", "camera_pitch_offset", "horizon_target_y", "sky_top_rgb", "sky_mid_rgb", "sky_horizon_rgb", "fog_rgb", "cloud_opacity"]),
-            ("terrain_relief_and_structures", ["relief_amplitude", "structure_scale", "terrain_base_y", "exposure", "sun_intensity", "hemi_intensity"]),
-            ("sky_dome_and_albedo_projection", ["use_sky_dome_map", "use_projected_albedo", "fog_density"]),
+            ("camera_horizon_and_sky_gradient", ["camera_fov_deg", "camera_pitch_offset", "horizon_target_y", "sky_top_rgb", "sky_mid_rgb", "sky_horizon_rgb", "fog_rgb"]),
+            ("terrain_relief_and_horizon_skirt", ["relief_amplitude", "horizon_skirt_lift", "structure_scale", "terrain_base_y", "exposure", "sun_intensity", "hemi_intensity"]),
+            ("sky_dome_and_intrinsic_pbr", ["use_sky_dome_map", "use_projected_albedo", "use_intrinsic_pbr", "fog_density"]),
         ]
 
         for it in range(1, iteration_budget + 1):
@@ -321,19 +355,19 @@ def run_scene_inverse_loop(
                 step_scale = float(cfg["coordinate_perturbation_scale"]) * (float(cfg["step_decay_rate"]) ** float(it - len(refinement_groups)))
                 accepted_any = False
                 for knob, delta in (
-                    ("camera_pitch_offset", -step_scale * float(cfg["twelve"])),
-                    ("camera_pitch_offset", step_scale * float(cfg["twelve"])),
-                    ("sky_vertical_offset", -step_scale * float(cfg["twelve"]) * float(cfg["two"])),
-                    ("sky_vertical_offset", step_scale * float(cfg["twelve"]) * float(cfg["two"])),
+                    ("camera_pitch_offset", -step_scale * float(cfg["twelve"]) * float(cfg["two"])),
+                    ("camera_pitch_offset", step_scale * float(cfg["twelve"]) * float(cfg["two"])),
+                    ("horizon_skirt_lift", step_scale * float(cfg["twelve"])),
+                    ("horizon_skirt_lift", -step_scale * float(cfg["twelve"])),
                     ("exposure", step_scale),
                     ("exposure", -step_scale),
-                    ("relief_amplitude", step_scale * float(cfg["ten"])),
-                    ("relief_amplitude", -step_scale * float(cfg["ten"])),
+                    ("sky_vertical_offset", -step_scale * float(cfg["twelve"]) * float(cfg["two"])),
+                    ("sky_vertical_offset", step_scale * float(cfg["twelve"]) * float(cfg["two"])),
                 ):
                     candidate = copy.deepcopy(current_bp)
                     val = float(candidate[knob]) + delta
-                    if knob in ("exposure", "relief_amplitude"):
-                        val = max(float(cfg["half"]), val)
+                    if knob in ("exposure", "relief_amplitude", "horizon_skirt_lift"):
+                        val = max(0.0, val)
                     candidate[knob] = val
                     cand_metrics, cand_img = evaluate_bp(candidate)
                     if cand_metrics["composite_loss"] <= best_metrics["composite_loss"] - float(cfg["min_improvement_epsilon"]):
@@ -359,7 +393,7 @@ def run_scene_inverse_loop(
         output_dir / "scene_iterative_convergence_sheet.png",
         sheet_cfg,
         cols=int(cfg["two"]),
-        title=f"Iterative Video-to-Three.js Scene Convergence ({video_path.name})",
+        title=f"Iterative Video-to-Three.js Scene v2 Convergence ({video_path.name})",
     )
 
     init_loss = history[0]["metrics"]["composite_loss"]
@@ -369,16 +403,18 @@ def run_scene_inverse_loop(
         int(cfg["precision_digits"]),
     )
 
+    rel_sheet = str(sheet_path.relative_to(repo_root)) if sheet_path.is_relative_to(repo_root) else sheet_path.name
     result = {
         "source_video": video_path.name,
         "source_meta": meta,
+        "shot_rhythm": current_bp["shot_rhythm"],
         "keyframe_indices": kf_indices,
         "initial_metrics": history[0]["metrics"],
         "final_metrics": best_metrics,
         "loss_reduction_pct": reduction_pct,
         "iterations": history,
         "blueprint": current_bp,
-        "comparison_sheet": str(sheet_path),
+        "comparison_sheet": rel_sheet,
     }
 
     (output_dir / "scene_blueprint.json").write_text(json.dumps(current_bp, indent=int(cfg["two"])), encoding="utf-8")

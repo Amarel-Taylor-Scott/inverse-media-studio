@@ -37,6 +37,10 @@ def build_studio_html(root_dir: Path, outputs_dir: Path, out_html: Path) -> Path
             "duration_sec": music_report["duration_sec"],
             "note_count": music_report["note_count"],
             "drum_hit_count": music_report["drum_hit_count"],
+            "harmony": music_report.get("harmony", {}),
+            "reference_mastering": music_report.get("reference_mastering", {}),
+            "reconstructed_mastering": music_report.get("reconstructed_mastering", {}),
+            "learned_eq_db": music_report.get("learned_eq_db", {}),
             "initial_metrics": music_report["initial_metrics"],
             "final_metrics": music_report["final_metrics"],
             "loss_reduction_pct": music_report["loss_reduction_pct"],
@@ -300,9 +304,10 @@ def build_studio_html(root_dir: Path, outputs_dir: Path, out_html: Path) -> Path
       </div>
 
       <div class="control-group">
-        <label for="lookSelect"><span>Look-Transfer Material Mode</span></label>
+        <label for="lookSelect"><span>Look-Transfer &amp; Intrinsic G-Buffer Mode</span></label>
         <select id="lookSelect">
-          <option value="photoreal_pbr">Photoreal PBR (Default)</option>
+          <option value="photoreal_pbr">Photoreal PBR + Normal Map (Default)</option>
+          <option value="intrinsic_normals">Intrinsic Normals (RGB-X / G-Buffer Audit)</option>
           <option value="monolith_metallic">Metallic Armor / Sci-Fi Megastructure</option>
           <option value="clay_sculpt">Clay Sculpt (Geometry Audit)</option>
           <option value="wireframe_telemetry">Wireframe Telemetry</option>
@@ -395,8 +400,11 @@ document.getElementById('sceneProofDesc').textContent =
   `Source: ${{STUDIO.scene.source_video}} | Loss ${{STUDIO.scene.initial_metrics.composite_loss}} -> ${{STUDIO.scene.final_metrics.composite_loss}} (-${{STUDIO.scene.loss_reduction_pct}}%), PSNR ${{STUDIO.scene.initial_metrics.psnr_db}} -> ${{STUDIO.scene.final_metrics.psnr_db}} dB, SSIM ${{STUDIO.scene.final_metrics.ssim}}.`;
 document.getElementById('perfProofDesc').textContent =
   `Source: ${{STUDIO.performer.source_video}} | Loss ${{STUDIO.performer.initial_metrics.composite_loss}} -> ${{STUDIO.performer.final_metrics.composite_loss}} (-${{STUDIO.performer.loss_reduction_pct}}%), Silhouette IoU ${{STUDIO.performer.initial_metrics.silhouette_iou}} -> ${{STUDIO.performer.final_metrics.silhouette_iou}}.`;
+const musicHarm = STUDIO.music.harmony || {{}};
+const chordSeq = (musicHarm.chord_progression || []).map(c => c.chord).join(' -> ') || 'N/A';
+const refMast = STUDIO.music.reference_mastering || {{}};
 document.getElementById('musicProofDesc').textContent =
-  `Source: ${{STUDIO.music.source_audio}} (${{STUDIO.music.bpm}} BPM, ${{STUDIO.music.note_count}} notes, ${{STUDIO.music.drum_hit_count}} hits) | MR-STFT Loss ${{STUDIO.music.initial_metrics.total_loss}} -> ${{STUDIO.music.final_metrics.total_loss}} (-${{STUDIO.music.loss_reduction_pct}}%), Log-Spec Cosine ${{STUDIO.music.final_metrics.log_spec_cosine_sim}}.`;
+  `Source: ${{STUDIO.music.source_audio}} (${{STUDIO.music.bpm}} BPM, ${{musicHarm.detected_key || ''}}, Chords: ${{chordSeq}}, ${{STUDIO.music.note_count}} notes, ${{STUDIO.music.drum_hit_count}} drum hits, Ref RMS ${{refMast.rms_dbfs ?? 'N/A'}} dBFS) | MR-STFT Loss ${{STUDIO.music.initial_metrics.total_loss}} -> ${{STUDIO.music.final_metrics.total_loss}} (-${{STUDIO.music.loss_reduction_pct}}%), Log-Spec Cosine ${{STUDIO.music.final_metrics.log_spec_cosine_sim}}.`;
 
 const renderer = new THREE.WebGLRenderer({{ canvas: threeCanvas, antialias: true }});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -522,6 +530,7 @@ function getStudioTex(dataUri) {{
 function makeMat(rgb, rough, metal, mode, emissive = null) {{
   const c = rgbCol(rgb);
   if (mode === 'wireframe_telemetry') return new THREE.MeshBasicMaterial({{ color: c, wireframe: true }});
+  if (mode === 'intrinsic_normals') return new THREE.MeshNormalMaterial();
   if (mode === 'clay_sculpt') return new THREE.MeshStandardMaterial({{ color: 0xd9d2c7, roughness: 0.88, metalness: 0.04 }});
   if (mode === 'monolith_metallic') return new THREE.MeshStandardMaterial({{ color: c, roughness: 0.22, metalness: 0.84 }});
   const o = {{ color: c, roughness: rough, metalness: metal }};
@@ -558,13 +567,17 @@ function rebuildThreeScene() {{
     const useProj = !isOrbital && tConv >= 0.55 && mode === 'photoreal_pbr';
     const skyTex = useProj ? getStudioTex(bp.sky_projection_data_uri) : null;
     const gndTex = useProj ? getStudioTex(bp.ground_projection_data_uri) : null;
+    const nrmTex = !isOrbital && tConv >= 0.55 ? getStudioTex(bp.normal_map_data_uri) : null;
+    if (nrmTex) nrmTex.colorSpace = THREE.NoColorSpace;
+    const rghTex = useProj ? getStudioTex(bp.roughness_map_data_uri) : null;
+    if (rghTex) rghTex.colorSpace = THREE.NoColorSpace;
 
     if (skyTex) {{
       const skyPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(360, 125),
+        new THREE.PlaneGeometry(360, 145),
         new THREE.MeshBasicMaterial({{ map: skyTex, fog: false }})
       );
-      skyPlane.position.set(0, (bp.horizon_target_y || 10.0) + 34.0, -110);
+      skyPlane.position.set(0, (bp.horizon_target_y || 10.0) + 32.0, -118);
       curScene.add(skyPlane);
     }} else {{
       const skyMat = new THREE.ShaderMaterial({{
@@ -578,20 +591,23 @@ function rebuildThreeScene() {{
       curScene.add(new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), skyMat));
     }}
 
-    curScene.add(new THREE.HemisphereLight(rgbCol(skyTop).getHex(), rgbCol(bp.ground_rgb).getHex(), 1.05));
-    const sun = new THREE.DirectionalLight(rgbCol(bp.sun_rgb).getHex(), lerp(0.8, bp.sun_intensity || 1.6, tConv));
+    curScene.add(new THREE.HemisphereLight(rgbCol(skyTop).getHex(), rgbCol(bp.ground_rgb).getHex(), 1.15));
+    const sun = new THREE.DirectionalLight(rgbCol(bp.sun_rgb).getHex(), lerp(0.8, bp.sun_intensity || 1.75, tConv));
     sun.position.set(36, 48, 28);
     curScene.add(sun);
 
     const cols = bp.relief_cols, rows = bp.relief_rows;
-    const geo = new THREE.PlaneGeometry(240, 136, cols - 1, rows - 1);
+    const geo = new THREE.PlaneGeometry(280, 168, cols - 1, rows - 1);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = [];
     const amp = lerp(2.0, bp.relief_amplitude || 10.0, tConv);
+    const skirt = lerp(0.0, bp.horizon_skirt_lift || 4.0, tConv);
     for (let i = 0; i < pos.count; i++) {{
+      const r = Math.floor(i / cols);
+      const backW = Math.pow(Math.max(0.0, 1.0 - r / Math.max(1, rows - 1)), 2.2);
       const hv = i < bp.relief_heights.length ? bp.relief_heights[i] : 0;
-      pos.setY(i, (bp.terrain_base_y || -3.0) + hv * amp);
+      pos.setY(i, (bp.terrain_base_y || -2.0) + hv * amp + backW * skirt);
       const rc = i < bp.relief_colors.length ? bp.relief_colors[i] : bp.ground_rgb;
       const cc = isOrbital ? [rc[0] * 0.55 + 32, rc[1] * 0.78 + 38, rc[2] * 0.65 + 28] : rc;
       const col3 = rgbCol(cc);
@@ -601,13 +617,15 @@ function rebuildThreeScene() {{
     geo.computeVertexNormals();
     const tMat = mode === 'wireframe_telemetry'
       ? new THREE.MeshBasicMaterial({{ vertexColors: true, wireframe: true }})
-      : mode === 'clay_sculpt'
-        ? new THREE.MeshStandardMaterial({{ color: 0xd6cfc5, roughness: 0.9 }})
-        : gndTex
-          ? new THREE.MeshStandardMaterial({{ map: gndTex, roughness: 0.84, metalness: 0.04 }})
-          : new THREE.MeshStandardMaterial({{ vertexColors: true, roughness: 0.82, metalness: isOrbital ? 0.14 : 0.06 }});
+      : mode === 'intrinsic_normals'
+        ? new THREE.MeshNormalMaterial({{ normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.4, 1.4) }})
+        : mode === 'clay_sculpt'
+          ? new THREE.MeshStandardMaterial({{ color: 0xd6cfc5, roughness: 0.9, normalMap: nrmTex || null }})
+          : gndTex
+            ? new THREE.MeshStandardMaterial({{ map: gndTex, normalMap: nrmTex || null, normalScale: new THREE.Vector2(1.15, 1.15), roughnessMap: rghTex || null, roughness: 0.84, metalness: 0.04 }})
+            : new THREE.MeshStandardMaterial({{ vertexColors: true, roughness: 0.82, metalness: isOrbital ? 0.14 : 0.06 }});
     const terr = new THREE.Mesh(geo, tMat);
-    terr.position.set(0, 0, -40);
+    terr.position.set(0, 0, -48);
     curScene.add(terr);
 
     for (const st of bp.structures || []) {{
@@ -723,13 +741,16 @@ function updateMetricsAndChart() {{
   }} else {{
     const hist = STUDIO.music.history;
     const it = hist[Math.min(idx, hist.length - 1)];
-    iterLabel.textContent = `Step ${{it.step}} (DDSP Autograd)`;
+    const harm = STUDIO.music.harmony || {{}};
+    const chords = (harm.chord_progression || []).map(c => c.chord).join(' -> ') || 'N/A';
+    const eq = STUDIO.music.learned_eq_db || {{}};
+    iterLabel.textContent = `Step ${{it.step}} (DDSP + GRAFX EQ)`;
     series = hist.map(x => ({{ x: x.step, y: x.metrics.total_loss }}));
     cards = [
       ['MR-STFT Loss', it.metrics.total_loss, 'accent'],
       ['Log-Spec Cos', it.metrics.log_spec_cosine_sim, 'good'],
-      ['Detected BPM', `${{STUDIO.music.bpm}} BPM`, 'accent'],
-      ['Loss Drop', `-${{STUDIO.music.loss_reduction_pct}}%`, 'good'],
+      ['Key & Chords', `${{harm.detected_key || 'N/A'}} (${{chords}})`, 'accent'],
+      ['GRAFX EQ (dB)', `S:${{eq.sub_db ?? 0}} LM:${{eq.low_mid_db ?? 0}} HM:${{eq.high_mid_db ?? 0}} A:${{eq.air_db ?? 0}}`, 'good'],
     ];
   }}
 

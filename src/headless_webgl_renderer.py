@@ -1,4 +1,4 @@
-"""Persistent headless Playwright + Three.js WebGL2 renderer for closed-loop inverse rendering."""
+"""Persistent headless Playwright + Three.js WebGL2 renderer with Intrinsic PBR and G-Buffer mask passes."""
 
 from __future__ import annotations
 
@@ -49,18 +49,19 @@ function colorFromRgb(arr) {
 }
 
 const textureCache = new Map();
-function loadTextureSync(dataUri) {
+function loadTextureSync(dataUri, isLinear = false) {
   if (!dataUri) return Promise.resolve(null);
-  if (textureCache.has(dataUri)) return Promise.resolve(textureCache.get(dataUri));
+  const key = (isLinear ? 'L:' : 'S:') + dataUri;
+  if (textureCache.has(key)) return Promise.resolve(textureCache.get(key));
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       const tex = new THREE.Texture(img);
-      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.colorSpace = isLinear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.needsUpdate = true;
-      textureCache.set(dataUri, tex);
+      textureCache.set(key, tex);
       resolve(tex);
     };
     img.onerror = () => resolve(null);
@@ -68,14 +69,7 @@ function loadTextureSync(dataUri) {
   });
 }
 
-function makeSkyBackdrop(bp, skyTex) {
-  if (bp.use_sky_dome_map && skyTex) {
-    const domeGeo = new THREE.SphereGeometry(260, 40, 24);
-    const domeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
-    const mesh = new THREE.Mesh(domeGeo, domeMat);
-    mesh.rotation.y = Math.PI * 0.5;
-    return mesh;
-  }
+function makeSkyBackdrop(bp) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -98,19 +92,20 @@ function makeSkyBackdrop(bp, skyTex) {
       uniform vec3 cHor;
       varying vec3 vPos;
       void main() {
-        float h = clamp(vPos.y * 2.2 + 0.05, 0.0, 1.0);
+        float h = clamp(vPos.y * 2.2 + 0.08, 0.0, 1.0);
         vec3 col = mix(cHor, cMid, smoothstep(0.0, 0.38, h));
         col = mix(col, cTop, smoothstep(0.35, 1.0, h));
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), mat);
+  return new THREE.Mesh(new THREE.SphereGeometry(280, 32, 20), mat);
 }
 
 function makeLookMaterial(baseRgb, roughness, metalness, mode, emissiveRgb = null) {
   const c = colorFromRgb(baseRgb);
   if (mode === 'wireframe_telemetry') return new THREE.MeshBasicMaterial({ color: c, wireframe: true });
+  if (mode === 'intrinsic_normals') return new THREE.MeshNormalMaterial();
   if (mode === 'clay_sculpt') return new THREE.MeshStandardMaterial({ color: 0xd9d3c9, roughness: 0.88, metalness: 0.04 });
   if (mode === 'monolith_metallic') return new THREE.MeshStandardMaterial({ color: c, roughness: 0.24, metalness: 0.82 });
   const opts = { color: c, roughness, metalness };
@@ -130,31 +125,43 @@ window.__renderScene = async (bp, frameIdx = 0) => {
   const scene = new THREE.Scene();
   const mode = bp.look_transfer_mode || 'photoreal_pbr';
   scene.background = colorFromRgb(bp.sky_mid_rgb);
-  scene.fog = new THREE.FogExp2(colorFromRgb(bp.fog_rgb).getHex(), bp.fog_density ?? 0.004);
+  scene.fog = new THREE.FogExp2(colorFromRgb(bp.fog_rgb).getHex(), bp.fog_density ?? 0.0028);
 
-  const camera = new THREE.PerspectiveCamera(bp.camera_fov_deg || 50, w / h, 0.1, 600);
+  const fovDeg = bp.camera_fov_deg || 50;
+  const camera = new THREE.PerspectiveCamera(fovDeg, w / h, 0.1, 700);
   const traj = (bp.camera_trajectory && bp.camera_trajectory[frameIdx]) || { dx: 0, dy: 0, zoom: 0 };
   const camY = bp.camera_height ?? 12.0;
   const camZ = (bp.camera_dist ?? 24.0) - (traj.zoom || 0) * 3.0;
+  const targetY = (bp.horizon_target_y ?? 10.0) + (bp.camera_pitch_offset ?? 0.0);
   camera.position.set((traj.dx || 0) * 0.15, camY + (traj.dy || 0) * 0.08, camZ);
-  camera.lookAt(
-    (traj.dx || 0) * 0.08,
-    (bp.horizon_target_y ?? 10.0) + (bp.camera_pitch_offset ?? 0.0),
-    -40.0
-  );
+  camera.lookAt((traj.dx || 0) * 0.08, targetY, -40.0);
+  camera.updateMatrixWorld();
 
-  const skyTex = bp.use_sky_dome_map ? await loadTextureSync(bp.sky_projection_data_uri) : null;
-  const gndTex = bp.use_projected_albedo ? await loadTextureSync(bp.ground_projection_data_uri) : null;
+  const skyTex = bp.use_sky_dome_map ? await loadTextureSync(bp.sky_projection_data_uri, false) : null;
+  const gndTex = bp.use_projected_albedo ? await loadTextureSync(bp.ground_projection_data_uri, false) : null;
+  const nrmTex = bp.use_intrinsic_pbr ? await loadTextureSync(bp.normal_map_data_uri, true) : null;
+  const rghTex = bp.use_intrinsic_pbr ? await loadTextureSync(bp.roughness_map_data_uri, true) : null;
 
-  if (bp.use_sky_dome_map && skyTex && mode !== 'clay_sculpt' && mode !== 'wireframe_telemetry') {
+  if (bp.use_sky_dome_map && skyTex && mode !== 'clay_sculpt' && mode !== 'wireframe_telemetry' && mode !== 'intrinsic_normals') {
+    const distSky = 155.0;
+    const frustumH = 2.0 * distSky * Math.tan((fovDeg * Math.PI / 180) * 0.5);
+    const frustumW = frustumH * (w / h);
+    const horFrac = bp.horizon_frac ?? 0.42;
+    const skyH = frustumH * Math.max(0.28, horFrac + 0.08);
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    const center = camera.position.clone().addScaledVector(dir, distSky);
+    const up = new THREE.Vector3(0, 1, 0);
+    const skyCenterY = center.y + frustumH * (0.5 - horFrac * 0.5) + (bp.sky_vertical_offset ?? 0.0);
     const skyPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 125),
+      new THREE.PlaneGeometry(frustumW * 1.18, skyH),
       new THREE.MeshBasicMaterial({ map: skyTex, fog: false })
     );
-    skyPlane.position.set(0, (bp.horizon_target_y ?? 10.0) + 34.0 + (bp.sky_vertical_offset ?? 0.0), -110);
+    skyPlane.position.set(center.x, skyCenterY, center.z);
+    skyPlane.lookAt(camera.position.x, skyCenterY, camera.position.z);
     scene.add(skyPlane);
   } else {
-    scene.add(makeSkyBackdrop(bp, null));
+    scene.add(makeSkyBackdrop(bp));
   }
 
   const hemi = new THREE.HemisphereLight(
@@ -172,18 +179,21 @@ window.__renderScene = async (bp, frameIdx = 0) => {
 
   const cols = bp.relief_cols || 64;
   const rows = bp.relief_rows || 44;
-  const geo = new THREE.PlaneGeometry(240, 136, cols - 1, rows - 1);
+  const geo = new THREE.PlaneGeometry(280, 168, cols - 1, rows - 1);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const colors = [];
   const relief = bp.relief_heights || [];
   const reliefCols = bp.relief_colors || [];
-  const amp = bp.relief_amplitude ?? 12.0;
-  const baseY = bp.terrain_base_y ?? -3.5;
+  const amp = bp.relief_amplitude ?? 10.0;
+  const baseY = bp.terrain_base_y ?? -2.5;
+  const skirtLift = bp.horizon_skirt_lift ?? 0.0;
 
   for (let i = 0; i < pos.count; i++) {
+    const r = Math.floor(i / cols);
+    const backWeight = Math.pow(Math.max(0.0, 1.0 - r / Math.max(1, rows - 1)), 2.2);
     const hv = i < relief.length ? relief[i] : 0;
-    pos.setY(i, baseY + hv * amp);
+    pos.setY(i, baseY + hv * amp + backWeight * skirtLift);
     const rgb = i < reliefCols.length ? reliefCols[i] : bp.ground_rgb;
     const c = colorFromRgb(rgb);
     colors.push(c.r, c.g, c.b);
@@ -194,11 +204,25 @@ window.__renderScene = async (bp, frameIdx = 0) => {
   let terrainMat;
   if (mode === 'wireframe_telemetry') {
     terrainMat = new THREE.MeshBasicMaterial({ vertexColors: true, wireframe: true });
+  } else if (mode === 'intrinsic_normals') {
+    terrainMat = new THREE.MeshNormalMaterial({
+      normalMap: nrmTex || null,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+    });
   } else if (mode === 'clay_sculpt') {
-    terrainMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc5, roughness: 0.9, metalness: 0.03 });
+    terrainMat = new THREE.MeshStandardMaterial({
+      color: 0xd6cfc5,
+      roughness: 0.9,
+      metalness: 0.03,
+      normalMap: nrmTex || null,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+    });
   } else if (bp.use_projected_albedo && gndTex) {
     terrainMat = new THREE.MeshStandardMaterial({
       map: gndTex,
+      normalMap: nrmTex || null,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: rghTex || null,
       roughness: bp.surface_roughness ?? 0.85,
       metalness: bp.surface_metalness ?? 0.04,
     });
@@ -210,7 +234,7 @@ window.__renderScene = async (bp, frameIdx = 0) => {
     });
   }
   const terrain = new THREE.Mesh(geo, terrainMat);
-  terrain.position.set(0, 0, -40);
+  terrain.position.set(0, 0, -48);
   scene.add(terrain);
 
   const peaks = bp.structures || [];
@@ -230,37 +254,22 @@ window.__renderScene = async (bp, frameIdx = 0) => {
     scene.add(mesh);
   }
 
-  if (!bp.use_sky_dome_map && (bp.cloud_opacity ?? 0) > 0.01) {
-    const clouds = bp.cloud_bands || [];
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: colorFromRgb(bp.cloud_rgb || [245, 246, 250]),
-      roughness: 0.96,
-      metalness: 0.0,
-      transparent: true,
-      opacity: bp.cloud_opacity ?? 0.72,
-    });
-    for (const cl of clouds) {
-      const cm = new THREE.Mesh(new THREE.SphereGeometry(cl.r || 6.0, 14, 10), cloudMat);
-      cm.scale.set(cl.sx || 3.4, cl.sy || 0.7, cl.sz || 1.4);
-      cm.position.set(cl.x || 0, cl.y || 24, cl.z || -62);
-      scene.add(cm);
-    }
-  }
-
   renderer.render(scene, camera);
   return { ok: true, vertices: pos.count, structures: peaks.length };
 };
 
-window.__renderPerformer = async (bp, frameIdx = 0) => {
+async function renderPerformerInternal(bp, frameIdx, maskOnly) {
   const w = bp.render_width || window.innerWidth;
   const h = bp.render_height || window.innerHeight;
   renderer.setSize(w, h, false);
-  renderer.toneMappingExposure = bp.exposure ?? 1.05;
+  renderer.toneMappingExposure = maskOnly ? 1.0 : (bp.exposure ?? 1.05);
 
   const scene = new THREE.Scene();
   const mode = bp.look_transfer_mode || 'photoreal_pbr';
-  scene.background = colorFromRgb(bp.backdrop_rgb || [42, 50, 56]);
-  scene.fog = new THREE.FogExp2(colorFromRgb(bp.backdrop_rgb || [42, 50, 56]).getHex(), bp.fog_density ?? 0.025);
+  scene.background = maskOnly ? new THREE.Color(0x000000) : colorFromRgb(bp.backdrop_rgb || [42, 50, 56]);
+  if (!maskOnly) {
+    scene.fog = new THREE.FogExp2(colorFromRgb(bp.backdrop_rgb || [42, 50, 56]).getHex(), bp.fog_density ?? 0.02);
+  }
 
   const camera = new THREE.PerspectiveCamera(bp.camera_fov_deg || 46, w / h, 0.05, 100);
   const f = (bp.frames && bp.frames[frameIdx]) || {
@@ -271,28 +280,30 @@ window.__renderPerformer = async (bp, frameIdx = 0) => {
   camera.position.set((f.cam_dx || 0) * 0.03, camY + (f.cam_dy || 0) * 0.02, camDist);
   camera.lookAt(0, bp.camera_target_y ?? 0.95, 0);
 
-  const hemi = new THREE.HemisphereLight(colorFromRgb(bp.key_rgb || [245, 240, 232]).getHex(), colorFromRgb(bp.floor_rgb || [50, 56, 62]).getHex(), bp.hemi_intensity ?? 0.95);
-  scene.add(hemi);
-  const key = new THREE.DirectionalLight(colorFromRgb(bp.key_rgb || [255, 245, 230]).getHex(), bp.key_intensity ?? 1.5);
-  key.position.set(3.2, 4.8, 3.8);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(colorFromRgb(bp.rim_rgb || [110, 200, 255]).getHex(), bp.rim_intensity ?? 1.3);
-  rim.position.set(-3.0, 2.6, -3.5);
-  scene.add(rim);
+  if (!maskOnly) {
+    const hemi = new THREE.HemisphereLight(colorFromRgb(bp.key_rgb || [245, 240, 232]).getHex(), colorFromRgb(bp.floor_rgb || [50, 56, 62]).getHex(), bp.hemi_intensity ?? 0.95);
+    scene.add(hemi);
+    const key = new THREE.DirectionalLight(colorFromRgb(bp.key_rgb || [255, 245, 230]).getHex(), bp.key_intensity ?? 1.5);
+    key.position.set(3.2, 4.8, 3.8);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(colorFromRgb(bp.rim_rgb || [110, 200, 255]).getHex(), bp.rim_intensity ?? 1.3);
+    rim.position.set(-3.0, 2.6, -3.5);
+    scene.add(rim);
 
-  const floorMat = makeLookMaterial(bp.floor_rgb || [48, 56, 52], 0.78, 0.12, mode);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 32), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = bp.floor_y ?? 0.0;
-  scene.add(floor);
+    const floorMat = makeLookMaterial(bp.floor_rgb || [48, 56, 52], 0.78, 0.12, mode);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 32), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = bp.floor_y ?? 0.0;
+    scene.add(floor);
 
-  const bgTex = bp.use_backdrop_map ? await loadTextureSync(bp.backdrop_data_uri) : null;
-  const backMat = (bp.use_backdrop_map && bgTex && mode !== 'clay_sculpt' && mode !== 'wireframe_telemetry')
-    ? new THREE.MeshBasicMaterial({ map: bgTex, fog: false })
-    : new THREE.MeshStandardMaterial({ color: colorFromRgb(bp.backdrop_rgb || [42, 50, 56]), roughness: 0.92 });
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), backMat);
-  backWall.position.set(0, 4.2, -5.0);
-  scene.add(backWall);
+    const bgTex = bp.use_backdrop_map ? await loadTextureSync(bp.backdrop_data_uri, false) : null;
+    const backMat = (bp.use_backdrop_map && bgTex && mode !== 'clay_sculpt' && mode !== 'wireframe_telemetry' && mode !== 'intrinsic_normals')
+      ? new THREE.MeshBasicMaterial({ map: bgTex, fog: false })
+      : new THREE.MeshStandardMaterial({ color: colorFromRgb(bp.backdrop_rgb || [42, 50, 56]), roughness: 0.92 });
+    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), backMat);
+    backWall.position.set(0, 4.2, -5.0);
+    scene.add(backWall);
+  }
 
   const actor = new THREE.Group();
   const scaleMul = (bp.actor_scale ?? 1.0) * (f.scale || 1.0);
@@ -302,9 +313,10 @@ window.__renderPerformer = async (bp, frameIdx = 0) => {
   actor.scale.setScalar(scaleMul);
   actor.rotation.y = (bp.yaw_rad ?? 0.25) + Math.sin(f.phase || 0) * (bp.yaw_osc ?? 0.18);
 
-  const bodyMat = makeLookMaterial(bp.subject_primary_rgb || [185, 118, 72], bp.subject_roughness ?? 0.56, bp.subject_metalness ?? 0.12, mode);
-  const accentMat = makeLookMaterial(bp.subject_accent_rgb || [235, 224, 210], 0.45, 0.18, mode, bp.rim_rgb);
-  const jointMat = makeLookMaterial(bp.subject_secondary_rgb || [48, 52, 62], 0.35, 0.42, mode);
+  const maskMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const bodyMat = maskOnly ? maskMat : makeLookMaterial(bp.subject_primary_rgb || [185, 118, 72], bp.subject_roughness ?? 0.56, bp.subject_metalness ?? 0.12, mode);
+  const accentMat = maskOnly ? maskMat : makeLookMaterial(bp.subject_accent_rgb || [235, 224, 210], 0.45, 0.18, mode, bp.rim_rgb);
+  const jointMat = maskOnly ? maskMat : makeLookMaterial(bp.subject_secondary_rgb || [48, 52, 62], 0.35, 0.42, mode);
 
   const ampMul = bp.motion_amplitude ?? 1.0;
   const ph = (f.phase || 0) + (bp.phase_offset ?? 0.0);
@@ -354,8 +366,11 @@ window.__renderPerformer = async (bp, frameIdx = 0) => {
 
   scene.add(actor);
   renderer.render(scene, camera);
-  return { ok: true, frameIdx };
-};
+  return { ok: true, frameIdx, maskOnly };
+}
+
+window.__renderPerformer = (bp, frameIdx = 0) => renderPerformerInternal(bp, frameIdx, false);
+window.__renderPerformerMask = (bp, frameIdx = 0) => renderPerformerInternal(bp, frameIdx, true);
 </script>
 </body>
 </html>
@@ -368,7 +383,7 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class HeadlessThreeJsRenderer:
-    """Keeps a single Playwright WebGL2 page warm to render candidate 3D iterations rapidly."""
+    """Keeps a single Playwright WebGL2 page warm for beauty and G-buffer mask passes."""
 
     def __init__(self, root_dir: Path, width: int, height: int, settle_ms: int) -> None:
         self.root_dir = root_dir
@@ -429,3 +444,12 @@ class HeadlessThreeJsRenderer:
         self._page.wait_for_timeout(self.settle_ms)
         png_bytes = self._page.screenshot(type="png")
         return np.asarray(Image.open(io.BytesIO(png_bytes)).convert("RGB"), dtype=np.uint8)
+
+    def render_performer_mask(self, blueprint: dict[str, Any], frame_idx: int) -> np.ndarray:
+        payload = dict(blueprint)
+        payload["render_width"] = self.width
+        payload["render_height"] = self.height
+        self._page.evaluate("async ([bp, idx]) => await window.__renderPerformerMask(bp, idx)", [payload, int(frame_idx)])
+        self._page.wait_for_timeout(self.settle_ms)
+        png_bytes = self._page.screenshot(type="png")
+        return np.asarray(Image.open(io.BytesIO(png_bytes)).convert("L"), dtype=np.uint8)

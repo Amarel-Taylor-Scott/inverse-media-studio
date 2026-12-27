@@ -53,13 +53,17 @@ def main() -> int:
             root_dir=ROOT,
         )
         targets = emit_all_targets(scene_res["blueprint"], scene_out / "exports", "recreated_scene")
-        scene_res["exports"] = targets
+        rel_targets = {
+            k: str(Path(v).relative_to(ROOT)) if Path(v).is_relative_to(ROOT) else Path(v).name
+            for k, v in targets.items()
+        }
+        scene_res["exports"] = rel_targets
         summary["runs"]["scene"] = {
             "source": scene_res["source_video"],
             "initial_metrics": scene_res["initial_metrics"],
             "final_metrics": scene_res["final_metrics"],
             "loss_reduction_pct": scene_res["loss_reduction_pct"],
-            "exports": targets,
+            "exports": rel_targets,
             "comparison_sheet": scene_res["comparison_sheet"],
         }
 
@@ -89,12 +93,16 @@ def main() -> int:
             ledger,
             music_out,
             cell_overrides=overrides,
+            root_dir=ROOT,
         )
         summary["runs"]["music"] = {
             "source": music_res["source_audio"],
             "bpm": music_res["bpm"],
+            "detected_key": music_res["harmony"]["detected_key"],
+            "chords": [c["chord"] for c in music_res["harmony"]["chord_progression"]],
             "note_count": music_res["note_count"],
             "drum_hit_count": music_res["drum_hit_count"],
+            "learned_eq_db": music_res["learned_eq_db"],
             "initial_metrics": music_res["initial_metrics"],
             "final_metrics": music_res["final_metrics"],
             "loss_reduction_pct": music_res["loss_reduction_pct"],

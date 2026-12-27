@@ -171,7 +171,11 @@ class MultiEngineAndMusicInverseTests(unittest.TestCase):
             )
             self.assertLess(res["final_metrics"]["total_loss"], res["initial_metrics"]["total_loss"])
             self.assertGreater(res["loss_reduction_pct"], 15.0)
-            midi_bytes = Path(res["artifacts"]["midi_file"]).read_bytes()
+            self.assertIn("detected_key", res["harmony"])
+            self.assertGreaterEqual(len(res["harmony"]["chord_progression"]), 1)
+            self.assertIn("sub_db", res["learned_eq_db"])
+            self.assertIn("rms_dbfs", res["reference_mastering"])
+            midi_bytes = (Path(td) / "music_out" / Path(res["artifacts"]["midi_file"]).name).read_bytes()
             self.assertTrue(midi_bytes.startswith(b"MThd"))
             self.assertIn(b"MTrk", midi_bytes)
 
